@@ -1,6 +1,34 @@
 package eu.kanade.tachiyomi.animeextension
 
 import android.content.ActivityNotFoundException
+import android.widget.Toast
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.ui.Alignment
+import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.manga.components.ChapterDownloadAction
+import eu.kanade.tachiyomi.animesource.model.Video
+import eu.kanade.presentation.manga.components.ExpandableMangaDescription
+import eu.kanade.presentation.manga.components.MangaActionRow
+import eu.kanade.presentation.manga.components.MangaChapterListItem
+import eu.kanade.presentation.manga.components.MangaInfoBox
+import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import eu.kanade.tachiyomi.data.download.model.Download
+import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+import eu.kanade.tachiyomi.util.system.copyToClipboard
+import kotlinx.datetime.LocalDate
+import mihon.icons.materialsymbols.MaterialSymbols
+import mihon.icons.materialsymbols.roundedfilled.PlayArrow
+import tachiyomi.domain.library.service.LibraryPreferences
+import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.source.model.StubSource
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,11 +86,15 @@ fun AnimeDetail(
     library: AnimeLibrary,
     contentPadding: PaddingValues,
     onOpenSeason: (SAnime) -> Unit,
+    onBack: () -> Unit,
+    onSearch: (String) -> Unit,
 ) {
     var detail by remember { mutableStateOf<Detail?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<SEpisode?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    val tick = rememberDownloadTick()
     val context = LocalContext.current
     val entry = SavedAnime(
         sourceId = source.id,
@@ -92,81 +124,181 @@ fun AnimeDetail(
         }
     }
 
-    LazyColumn(contentPadding = contentPadding) {
-        item {
-            Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                AsyncImage(
-                    model = detail?.info?.thumbnail_url ?: anime.thumbnail_url,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(110.dp).aspectRatio(2f / 3f),
+    val listState = rememberLazyListState()
+    val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
+    val info = detail?.info ?: anime
+    val favorite = library.contains(source.id, anime.url)
+    // Perkiraan episode berikutnya dari jarak rilis episode terakhir
+    val nextUpdate = detail?.episodes.orEmpty().map { it.date_upload }.filter { it > 0 }
+        .sortedDescending().take(5)
+        .takeIf { it.size >= 2 }
+        ?.let { LocalDate.fromEpochDays(((it.first() + (it.first() - it.last()) / (it.size - 1)) / 86_400_000).toInt()) }
+    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 96.dp),
+        ) {
+            item {
+                MangaInfoBox(
+                    isTabletUi = false,
+                    appBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 64.dp,
+                    manga = Manga.create().copy(
+                        source = source.id,
+                        url = anime.url,
+                        title = anime.title,
+                        author = runCatching { info.author }.getOrNull(),
+                        status = runCatching { info.status.toLong() }.getOrDefault(0L),
+                        thumbnailUrl = info.thumbnail_url ?: anime.thumbnail_url,
+                    ),
+                    source = StubSource(source.id, source.lang, source.name),
+                    sourceName = source.name,
+                    isStubSource = false,
+                    onCoverClick = {},
+                    doSearch = { query, _ -> onSearch(query) },
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(anime.title, style = MaterialTheme.typography.titleMedium)
-                    detail?.info?.author?.let { Text(it) }
-                    detail?.info?.genre?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    TextButton(
-                        onClick = {
-                            library.toggle(entry)
-                            detail?.let { AnimeUpdates.record(context, entry, it.episodes) }
-                        },
-                    ) {
-                        Text(if (library.contains(source.id, anime.url)) "Hapus dari pustaka" else "Simpan ke pustaka")
+            }
+            item {
+                MangaActionRow(
+                    favorite = favorite,
+                    trackingCount = 0,
+                    nextUpdate = nextUpdate,
+                    isUserIntervalMode = false,
+                    onAddToLibraryClicked = {
+                        library.toggle(entry)
+                        detail?.let { AnimeUpdates.record(context, entry, it.episodes) }
+                    },
+                    onWebViewClicked = (source as? AnimeHttpSource)?.let { http ->
+                        {
+                            runCatching {
+                                context.startActivity(
+                                    WebViewActivity.newIntent(context, http.getAnimeUrl(anime), title = anime.title),
+                                )
+                            }.onFailure { toast("Halaman web tidak tersedia") }
+                            Unit
+                        }
+                    },
+                    onWebViewLongClicked = null,
+                    onTrackingClicked = { toast("Pelacakan anime belum tersedia") },
+                    onEditIntervalClicked = null,
+                    onEditCategory = null,
+                )
+            }
+            item {
+                ExpandableMangaDescription(
+                    defaultExpandState = false,
+                    description = info.description,
+                    tagsProvider = { info.genre?.split(",")?.map { it.trim() } },
+                    notes = "",
+                    onTagSearch = onSearch,
+                    onCopyTagToClipboard = { context.copyToClipboard(it, it) },
+                    onEditNotes = {},
+                )
+            }
+            val current = detail
+            if (current == null) {
+                item {
+                    if (error == null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        TextButton(onClick = { retry++ }) { Text("Gagal: $error. Coba lagi") }
                     }
+                }
+            } else {
+                item {
+                    Text(
+                        if (current.seasons.isEmpty()) "${current.episodes.size} episode" else "${current.seasons.size} musim",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                items(current.seasons) { season ->
+                    ListItem(
+                        headlineContent = { Text(season.title) },
+                        modifier = Modifier.clickable { onOpenSeason(season) },
+                    )
+                }
+                items(current.episodes) { episode ->
+                    val position = WatchProgress.read(context, progressKey(source, anime, episode))
+                    tick
+                    val key = progressKey(source, anime, episode)
+                    val download = AnimeDownloads.find(context, key)?.let { AnimeDownloads.status(context, it.id) }
+                    MangaChapterListItem(
+                        title = episode.name,
+                        date = episode.date_upload.takeIf { it > 0 }?.let { DateFormat.getDateInstance().format(Date(it)) },
+                        readProgress = if (position > 0) "Lanjut dari ${DateUtils.formatElapsedTime(position / 1000)}" else null,
+                        scanlator = episode.scanlator,
+                        thumbnail = null,
+                        thumbnailRatio = 1f,
+                        read = position < 0,
+                        bookmark = false,
+                        selected = false,
+                        downloadIndicatorEnabled = true,
+                        downloadStateProvider = { download?.first ?: Download.State.NOT_DOWNLOADED },
+                        downloadProgressProvider = { download?.second ?: 0 },
+                        chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                        chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                        onLongClick = {},
+                        onClick = {
+                            val local = AnimeDownloads.localUri(context, key)
+                            if (local == null) {
+                                downloading = false
+                                playing = episode
+                            } else {
+                                val order = watchOrder(current.episodes)
+                                AnimePlayerActivity.start(
+                                    context,
+                                    PlayQueue(source, entry, order, order.indexOf(episode)),
+                                    Video(videoUrl = local.toString(), videoTitle = "Unduhan"),
+                                    "Unduhan",
+                                )
+                            }
+                        },
+                        onDownloadClick = { action ->
+                            if (action == ChapterDownloadAction.START || action == ChapterDownloadAction.START_NOW) {
+                                downloading = true
+                                playing = episode
+                            } else {
+                                AnimeDownloads.remove(context, key)
+                            }
+                        },
+                        onChapterSwipe = {},
+                    )
                 }
             }
         }
-        val current = detail
-        if (current == null) {
-            item {
-                if (error == null) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                } else {
-                    TextButton(onClick = { retry++ }) { Text("Gagal: $error. Coba lagi") }
-                }
-            }
-        } else {
-            current.info.description?.let { item { Text(it, Modifier.padding(horizontal = 16.dp)) } }
-            if (current.episodes.isEmpty() && current.seasons.isEmpty()) {
-                item { Text("Belum ada episode", Modifier.padding(16.dp)) }
-            }
-            items(current.seasons) { season ->
-                ListItem(
-                    headlineContent = { Text(season.title) },
-                    modifier = Modifier.clickable { onOpenSeason(season) },
-                )
-            }
-            items(current.episodes) { episode ->
-                val position = WatchProgress.read(context, progressKey(source, anime, episode))
-                val info = listOfNotNull(
-                    episode.date_upload.takeIf { it > 0 }?.let { DateFormat.getDateInstance().format(Date(it)) },
-                    when {
-                        position < 0 -> "Sudah ditonton"
-                        position > 0 -> "Lanjut dari ${DateUtils.formatElapsedTime(position / 1000)}"
-                        else -> null
-                    },
-                ).joinToString(" • ")
-                ListItem(
-                    headlineContent = { Text(episode.name) },
-                    supportingContent = if (info.isNotEmpty()) {
-                        { Text(info) }
-                    } else {
-                        null
-                    },
-                    modifier = Modifier.clickable { playing = episode },
-                )
-            }
+        AppBar(
+            title = anime.title.takeIf { scrolled },
+            backgroundColor = MaterialTheme.colorScheme.surface.copy(alpha = if (scrolled) 1f else 0f),
+            navigateUp = onBack,
+        )
+        // Lanjutkan episode pertama yang belum selesai
+        val next = watchOrder(detail?.episodes.orEmpty())
+            .firstOrNull { WatchProgress.read(context, progressKey(source, anime, it)) >= 0 }
+        if (next != null) {
+            ExtendedFloatingActionButton(
+                text = { Text("Mulai") },
+                icon = { Icon(MaterialSymbols.RoundedFilled.PlayArrow, contentDescription = null) },
+                onClick = {
+                    downloading = false
+                    playing = next
+                },
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .padding(bottom = contentPadding.calculateBottomPadding()),
+            )
         }
     }
 
     playing?.let { episode ->
         val order = watchOrder(detail?.episodes.orEmpty())
-        VideoDialog(PlayQueue(source, entry, order, order.indexOf(episode)), onDismiss = { playing = null })
+        VideoDialog(PlayQueue(source, entry, order, order.indexOf(episode)), download = downloading, onDismiss = { playing = null })
     }
 }
 
 @Composable
-private fun VideoDialog(queue: PlayQueue, onDismiss: () -> Unit) {
+private fun VideoDialog(queue: PlayQueue, download: Boolean, onDismiss: () -> Unit) {
     val source = queue.source
     val episode = queue.episode
     val title = queue.title
@@ -190,7 +322,7 @@ private fun VideoDialog(queue: PlayQueue, onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(episode.name) },
+        title = { Text(if (download) "Unduh ${episode.name}" else episode.name) },
         text = {
             Column {
                 message?.let { Text(it) }
@@ -205,7 +337,10 @@ private fun VideoDialog(queue: PlayQueue, onDismiss: () -> Unit) {
                                 scope.launch {
                                     try {
                                         val video = resolveVideo(source, option.video)
-                                        if (external) {
+                                        if (download) {
+                                            AnimeDownloads.enqueue(context, source, video, queue.progressKey, title)
+                                            onDismiss()
+                                        } else if (external) {
                                             playExternal(context, source, video, title)
                                             WatchHistory.add(context, queue.historyEntry)
                                         } else {

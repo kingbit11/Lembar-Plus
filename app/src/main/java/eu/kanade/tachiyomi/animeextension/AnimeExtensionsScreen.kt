@@ -125,7 +125,7 @@ fun AnimeExtensionsScreen() {
     val library = remember { AnimeLibrary(context) }
     val source = browse.source
     val anime = browse.stack.lastOrNull()
-    val up: () -> Unit = { if (browse.source != null || browse.showStore) browse.back() else navigator.pop() }
+    val up: () -> Unit = { if (browse.source != null || browse.showStore || browse.tab == 5) browse.back() else navigator.pop() }
 
     LaunchedEffect(reload) { extensions = AnimeExtensionLoader.load(context) }
     BackHandler(enabled = source != null || browse.showStore || browse.tab != 0) { browse.back() }
@@ -137,8 +137,8 @@ fun AnimeExtensionsScreen() {
 
     Scaffold(
         topBar = { scrollBehavior ->
-            AppBar(
-                title = if (browse.showStore) "Toko ekstensi anime" else anime?.title ?: source?.name ?: "${animeTabTitles()[browse.tab]} Anime",
+            if (anime == null || browse.showStore) AppBar(
+                title = if (browse.showStore) "Toko ekstensi anime" else anime?.title ?: source?.name ?: animeTabTitles().getOrNull(browse.tab)?.let { "$it Anime" } ?: "Antrean unduhan",
                 navigateUp = up.takeIf { source != null || browse.showStore || showBack },
                 actions = {
                     if (source == null && !browse.showStore && browse.tab == 2) {
@@ -152,7 +152,7 @@ fun AnimeExtensionsScreen() {
             )
         },
         bottomBar = {
-            if (source == null && !browse.showStore) AnimeNavigationBar(browse.tab) { browse.tab = it }
+            if (source == null && !browse.showStore && browse.tab < 5) AnimeNavigationBar(browse.tab) { browse.tab = it }
         },
     ) { contentPadding ->
         val list = extensions
@@ -168,7 +168,18 @@ fun AnimeExtensionsScreen() {
         when {
             browse.showStore -> AnimeStore(contentPadding, reload)
             source != null && anime != null -> key(anime) {
-                AnimeDetail(source, anime, library, contentPadding, onOpenSeason = { browse.stack.add(it) })
+                AnimeDetail(
+                    source,
+                    anime,
+                    library,
+                    contentPadding,
+                    onOpenSeason = { browse.stack.add(it) },
+                    onBack = browse::back,
+                    onSearch = {
+                        browse.stack.clear()
+                        browse.search(it)
+                    },
+                )
             }
             source != null -> AnimeGrid(
                 source,
@@ -186,6 +197,15 @@ fun AnimeExtensionsScreen() {
                 onStore = { browse.showStore = true },
                 onSettings = { navigator.push(SettingsMainScreen) },
                 onComics = { navigator.pop() },
+                onQueue = { browse.tab = 5 },
+            )
+            browse.tab == 5 -> AnimeQueue(contentPadding)
+            browse.tab == 3 -> AnimeBrowseTab(
+                contentPadding,
+                list.orEmpty(),
+                onOpen = browse::open,
+                onTrust = { toTrust = it },
+                onStore = { browse.showStore = true },
             )
             list == null -> LinearProgressIndicator(Modifier.padding(contentPadding).fillMaxWidth())
             list.isEmpty() -> Text(

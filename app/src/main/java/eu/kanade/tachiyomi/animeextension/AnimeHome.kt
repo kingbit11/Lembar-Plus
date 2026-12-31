@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import eu.kanade.presentation.library.components.MangaCompactGridItem
 import eu.kanade.presentation.util.rememberAnimatedVectorPainter
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.AnimeSource
@@ -56,6 +57,7 @@ import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.Eyeglasses2
 import mihon.icons.materialsymbols.rounded.QueryStats
 import mihon.icons.materialsymbols.rounded.Settings
+import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -135,15 +137,12 @@ fun AnimeLibraryTab(contentPadding: PaddingValues, entries: List<SavedAnime>, on
         modifier = Modifier.padding(horizontal = 12.dp),
     ) {
         items(entries) { anime ->
-            Column(Modifier.clickable { onOpen(anime) }) {
-                AsyncImage(
-                    model = anime.cover,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)),
-                )
-                Text(anime.title, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
+            MangaCompactGridItem(
+                coverData = MangaCover(anime.url.hashCode().toLong(), anime.sourceId, false, anime.cover, null),
+                onClick = { onOpen(anime) },
+                onLongClick = { onOpen(anime) },
+                title = anime.title,
+            )
         }
     }
 }
@@ -265,6 +264,7 @@ fun AnimeMoreTab(
     onStore: () -> Unit,
     onSettings: () -> Unit,
     onComics: () -> Unit,
+    onQueue: () -> Unit,
 ) {
     val watched = WatchHistory.read(LocalContext.current).size
     LazyVerticalGrid(
@@ -274,6 +274,7 @@ fun AnimeMoreTab(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.padding(horizontal = 12.dp),
     ) {
+        item { AnimeTile("Antrean unduhan", MaterialSymbols.Rounded.Download, onClick = onQueue) }
         item { AnimeTile("Toko ekstensi", MaterialSymbols.Rounded.Download, onClick = onStore) }
         item { AnimeTile("Statistik", MaterialSymbols.Rounded.QueryStats, "$saved di pustaka, $watched di riwayat") {} }
         item { AnimeTile("Pengaturan", MaterialSymbols.Rounded.Settings, onClick = onSettings) }
