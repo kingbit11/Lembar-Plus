@@ -1,5 +1,7 @@
 package mihon.core.navigation
 
+import eu.kanade.tachiyomi.animeextension.AnimeExtensionsScreen
+
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import eu.kanade.presentation.more.settings.screen.SettingsAdvancedScreen
@@ -144,6 +146,10 @@ fun EntryProviderScope<NavKey>.appEntries() {
     entry<StatsRoute> {
         StatsScreen()
     }
+    entry<AnimeRoute>(metadata = TwoPaneSettingsScene.fullScreen()) {
+        AnimeExtensionsScreen()
+    }
+
     entry<SupportUsRoute>(metadata = TwoPaneSettingsScene.fullScreen()) {
         SupportUsScreen()
     }

@@ -142,3 +142,6 @@ data object SettingsSearchRoute : NavKey
 data object WorkerInfoRoute : NavKey {
     const val TITLE = "Worker info"
 }
+
+@Serializable
+data object AnimeRoute : NavKey

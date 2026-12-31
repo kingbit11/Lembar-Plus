@@ -1,5 +1,7 @@
 package eu.kanade.presentation.more
 
+import mihon.icons.materialsymbols.roundedfilled.PlayArrow
+
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
@@ -118,6 +120,12 @@ fun MoreScreen(
             item {
                 MenuTileRow {
                     MenuTile(stringResource(MR.strings.label_settings), MaterialSymbols.Rounded.Settings, onClickSettings)
+                }
+            }
+            item {
+                val navigator = mihon.core.navigation.LocalNavigator.current
+                MenuTileRow {
+                    MenuTile("Anime", MaterialSymbols.RoundedFilled.PlayArrow, { navigator.push(mihon.core.navigation.AnimeRoute) })
                 }
             }
             item {
