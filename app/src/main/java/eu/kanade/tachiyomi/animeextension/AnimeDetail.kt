@@ -28,6 +28,7 @@ import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
+import tachiyomi.domain.manga.model.MangaStatus
 import tachiyomi.domain.source.model.StubSource
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
@@ -132,7 +133,7 @@ fun AnimeDetail(
     val nextUpdate = detail?.episodes.orEmpty().map { it.date_upload }.filter { it > 0 }
         .sortedDescending().take(5)
         .takeIf { it.size >= 2 }
-        ?.let { LocalDate.fromEpochDays(((it.first() + (it.first() - it.last()) / (it.size - 1)) / 86_400_000).toInt()) }
+        ?.let { LocalDate.fromEpochDays(((it.first() + (it.first() - it.last()) / (it.size - 1)) / 86_400_000) }
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
     Box(Modifier.fillMaxSize()) {
@@ -149,7 +150,7 @@ fun AnimeDetail(
                         url = anime.url,
                         title = anime.title,
                         author = runCatching { info.author }.getOrNull(),
-                        status = runCatching { info.status.toLong() }.getOrDefault(0L),
+                        status = MangaStatus.fromCode(runCatching { info.status }.getOrDefault(0)),
                         thumbnailUrl = info.thumbnail_url ?: anime.thumbnail_url,
                     ),
                     source = StubSource(source.id, source.lang, source.name),
