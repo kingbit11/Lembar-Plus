@@ -41,9 +41,9 @@ fun LogoHeader(
             )
         }
         Column(modifier = Modifier.padding(start = 16.dp)) {
-            Text("Lembar", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+            Text("Lembar Plus", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
             Text("Baca komik & manhwa dengan tenang", style = MaterialTheme.typography.bodySmall)
-            Text("oleh kingbit11 · berbasis kode Mihon (Apache 2.0)", style = MaterialTheme.typography.labelSmall)
+            Text("oleh kingbit11 · berbasis Mihon & Animiru (GPL-3.0)", style = MaterialTheme.typography.labelSmall)
         }
     }
 }

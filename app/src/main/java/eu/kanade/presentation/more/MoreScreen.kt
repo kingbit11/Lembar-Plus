@@ -118,7 +118,6 @@ fun MoreScreen(
             item {
                 MenuTileRow {
                     MenuTile(stringResource(MR.strings.label_settings), MaterialSymbols.Rounded.Settings, onClickSettings)
-                    MenuTile(stringResource(MR.strings.label_support_us), MaterialSymbols.RoundedFilled.VolunteerActivism, onClickSupport)
                 }
             }
             item {

@@ -38,9 +38,9 @@ class AppUpdateChecker(
 
 val GITHUB_REPO: String by lazy {
     if (isNightlyBuildType) {
-        "mihonapp/mihon-preview"
+        "kingbit11/Lembar-Plus"
     } else {
-        "mihonapp/mihon"
+        "kingbit11/Lembar-Plus"
     }
 }
 

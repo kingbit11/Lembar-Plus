@@ -825,13 +825,13 @@
     <string name="supportUsScreen.perks">প্যাট্রনরা বিশেষ চ্যানেলে প্রবেশাধিকার পান, আরও সুবিধা আসছে।</string>
     <string name="supportUsScreen.donationPlatform.patreon">Patreon (পছন্দনীয়)</string>
     <string name="supportUsScreen.donationPlatform.opencollective">OpenCollective</string>
-    <string name="supportUsScreen.currentlySupportedBy">Lembar বর্তমানে %d+ জন প্যাট্রনের সমর্থনে চলছে। আপনাদের প্রত্যেককে আমরা ধন্যবাদ জানাতে চাই। চলুন একসাথে Mihon-কে আরও ভালো করে তুলি।</string>
+    <string name="supportUsScreen.currentlySupportedBy">Lembar Plus বর্তমানে %d+ জন প্যাট্রনের সমর্থনে চলছে। আপনাদের প্রত্যেককে আমরা ধন্যবাদ জানাতে চাই। চলুন একসাথে Mihon-কে আরও ভালো করে তুলি।</string>
     <string name="supportUsScreen.contactForDetailsMessage">বিকল্প উপায় বা সংশ্লিষ্ট যেকোনো প্রশ্নের জন্য আমাদের Discord সার্ভারে যোগ দিন।</string>
     <string name="supportUsScreen.contactPlatform">Discord</string>
     <string name="donationCampaign.title">অ্যাপটি উপভোগ করছেন?</string>
-    <string name="donationCampaign.paragraph1">হাই! আমি Lembar-এর প্রধান ডেভেলপার, এবং আমি আপনাকে এর উন্নয়নে আর্থিকভাবে সহায়তা করার কথা বিবেচনা করতে অনুরোধ করছি। যথেষ্ট সহায়তা পেলে আমি পূর্ণকালীন Mihon-এ কাজ করতে পারব এবং দীর্ঘদিনের সমস্যা ও বহুল প্রত্যাশিত ফিচারগুলোর দিকে মনোযোগ দিতে পারব।</string>
-    <string name="donationCampaign.paragraph2">আপনি Patreon (পছন্দনীয়) অথবা OpenCollective-এর মাধ্যমে দান করতে পারেন। কোনো প্রশ্ন থাকলে বা অন্য উপায়ে সহায়তা করতে চাইলে, Lembar-এর Discord সার্ভারে নির্দ্বিধায় আমার সাথে যোগাযোগ করুন।</string>
-    <string name="donationCampaign.paragraph3">যাই হোক, Lembar আমার এবং স্বেচ্ছাসেবকদের দ্বারা রক্ষণাবেক্ষণ হতে থাকবে, এবং এটি ওপেন সোর্সই থাকবে।</string>
+    <string name="donationCampaign.paragraph1">হাই! আমি Lembar Plus-এর প্রধান ডেভেলপার, এবং আমি আপনাকে এর উন্নয়নে আর্থিকভাবে সহায়তা করার কথা বিবেচনা করতে অনুরোধ করছি। যথেষ্ট সহায়তা পেলে আমি পূর্ণকালীন Mihon-এ কাজ করতে পারব এবং দীর্ঘদিনের সমস্যা ও বহুল প্রত্যাশিত ফিচারগুলোর দিকে মনোযোগ দিতে পারব।</string>
+    <string name="donationCampaign.paragraph2">আপনি Patreon (পছন্দনীয়) অথবা OpenCollective-এর মাধ্যমে দান করতে পারেন। কোনো প্রশ্ন থাকলে বা অন্য উপায়ে সহায়তা করতে চাইলে, Lembar Plus-এর Discord সার্ভারে নির্দ্বিধায় আমার সাথে যোগাযোগ করুন।</string>
+    <string name="donationCampaign.paragraph3">যাই হোক, Lembar Plus আমার এবং স্বেচ্ছাসেবকদের দ্বারা রক্ষণাবেক্ষণ হতে থাকবে, এবং এটি ওপেন সোর্সই থাকবে।</string>
     <string name="donationCampaign.contactPlatform">Discord</string>
     <string name="donationCampaign.dismiss">বাতিল করুন</string>
     <string name="extensionStores">এক্সটেনশন স্টোর</string>
