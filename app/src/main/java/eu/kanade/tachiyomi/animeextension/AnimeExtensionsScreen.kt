@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.more.settings.screen.SettingsMainScreen
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import kotlinx.coroutines.CancellationException
@@ -65,6 +67,7 @@ class AnimeBrowseViewModel : ViewModel() {
         private set
     private var fromLibrary = false
     var showStore by mutableStateOf(false)
+    var tab by mutableIntStateOf(0)
 
     // Anime yang sedang dibuka; musim ditumpuk di atas anime induknya
     val stack = mutableStateListOf<SAnime>()
@@ -89,6 +92,8 @@ class AnimeBrowseViewModel : ViewModel() {
     fun back() {
         if (showStore) {
             showStore = false
+        } else if (source == null) {
+            tab = 0
         } else if (stack.isNotEmpty()) {
             stack.removeAt(stack.lastIndex)
             if (stack.isEmpty() && fromLibrary) source = null
@@ -123,7 +128,7 @@ fun AnimeExtensionsScreen() {
     val up: () -> Unit = { if (browse.source != null || browse.showStore) browse.back() else navigator.pop() }
 
     LaunchedEffect(reload) { extensions = AnimeExtensionLoader.load(context) }
-    BackHandler(enabled = source != null || browse.showStore) { browse.back() }
+    BackHandler(enabled = source != null || browse.showStore || browse.tab != 0) { browse.back() }
     // Pindai ulang setelah kembali dari pemasang Android
     LifecycleResumeEffect(Unit) {
         reload++
@@ -133,19 +138,33 @@ fun AnimeExtensionsScreen() {
     Scaffold(
         topBar = { scrollBehavior ->
             AppBar(
-                title = if (browse.showStore) "Toko ekstensi anime" else anime?.title ?: source?.name ?: "Ekstensi anime",
+                title = if (browse.showStore) "Toko ekstensi anime" else anime?.title ?: source?.name ?: "${animeTabTitles()[browse.tab]} Anime",
                 navigateUp = up.takeIf { source != null || browse.showStore || showBack },
                 actions = {
-                    if (source == null && !browse.showStore) {
+                    if (source == null && !browse.showStore && browse.tab == 2) {
+                        TextButton(onClick = { WatchHistory.clear(context) }) { Text("Hapus") }
+                    }
+                    if (source == null && !browse.showStore && browse.tab == 3) {
                         TextButton(onClick = { browse.showStore = true }) { Text("Toko") }
                     }
                 },
                 scrollBehavior = scrollBehavior,
             )
         },
+        bottomBar = {
+            if (source == null && !browse.showStore) AnimeNavigationBar(browse.tab) { browse.tab = it }
+        },
     ) { contentPadding ->
         val list = extensions
-        val history = WatchHistory.read(context)
+        val sources = list.orEmpty().flatMap { it.sources }
+        val openSaved: (SavedAnime) -> Unit = { saved ->
+            val owner = sources.firstOrNull { it.id == saved.sourceId }
+            if (owner == null) {
+                Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
+            } else {
+                browse.openSaved(owner, saved.toSAnime())
+            }
+        }
         when {
             browse.showStore -> AnimeStore(contentPadding, reload)
             source != null && anime != null -> key(anime) {
@@ -158,37 +177,22 @@ fun AnimeExtensionsScreen() {
                 onOpen = { browse.stack.add(it) },
                 onSearch = browse::search,
             )
+            browse.tab == 0 -> AnimeLibraryTab(contentPadding, library.entries, openSaved)
+            browse.tab == 1 -> AnimeUpdatesTab(contentPadding, library.entries, sources, openSaved)
+            browse.tab == 2 -> AnimeHistoryTab(contentPadding, openSaved)
+            browse.tab == 4 -> AnimeMoreTab(
+                contentPadding,
+                saved = library.entries.size,
+                onStore = { browse.showStore = true },
+                onSettings = { navigator.push(SettingsMainScreen) },
+                onComics = { navigator.pop() },
+            )
             list == null -> LinearProgressIndicator(Modifier.padding(contentPadding).fillMaxWidth())
             list.isEmpty() -> Text(
                 "Belum ada ekstensi anime. Ketuk Toko untuk memasangnya.",
                 Modifier.padding(contentPadding).padding(16.dp),
             )
             else -> LazyColumn(contentPadding = contentPadding) {
-                if (history.isNotEmpty()) {
-                    item {
-                        ListItem(
-                            headlineContent = { Text("Riwayat tonton", style = MaterialTheme.typography.titleMedium) },
-                            trailingContent = { TextButton(onClick = { WatchHistory.clear(context) }) { Text("Hapus") } },
-                        )
-                    }
-                    items(history) { entry ->
-                        val owner = list.flatMap { it.sources }.firstOrNull { it.id == entry.anime.sourceId }
-                        val info = if (owner == null) "Ekstensi tidak tersedia" else entry.episodeName
-                        SavedRow(entry.anime, info) { owner?.let { browse.openSaved(it, entry.anime.toSAnime()) } }
-                    }
-                }
-                if (library.entries.isNotEmpty()) {
-                    item { ListItem(headlineContent = { Text("Pustaka anime", style = MaterialTheme.typography.titleMedium) }) }
-                    items(library.entries) { saved ->
-                        val owner = list.flatMap { it.sources }.firstOrNull { it.id == saved.sourceId }
-                        SavedRow(saved, owner?.name ?: "Ekstensi tidak tersedia") {
-                            owner?.let { browse.openSaved(it, saved.toSAnime()) }
-                        }
-                    }
-                }
-                if (history.isNotEmpty() || library.entries.isNotEmpty()) {
-                    item { ListItem(headlineContent = { Text("Ekstensi", style = MaterialTheme.typography.titleMedium) }) }
-                }
                 list.forEach { extension ->
                     item(key = extension.pkgName) {
                         ListItem(

@@ -105,7 +105,12 @@ fun AnimeDetail(
                     Text(anime.title, style = MaterialTheme.typography.titleMedium)
                     detail?.info?.author?.let { Text(it) }
                     detail?.info?.genre?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    TextButton(onClick = { library.toggle(entry) }) {
+                    TextButton(
+                        onClick = {
+                            library.toggle(entry)
+                            detail?.let { AnimeUpdates.record(context, entry, it.episodes) }
+                        },
+                    ) {
                         Text(if (library.contains(source.id, anime.url)) "Hapus dari pustaka" else "Simpan ke pustaka")
                     }
                 }

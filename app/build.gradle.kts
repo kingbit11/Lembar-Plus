@@ -35,7 +35,7 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "com.lembar.reader"
+        applicationId = "com.lembar.plus"
 
         versionCode = 41
         versionName = "0.21.3"
