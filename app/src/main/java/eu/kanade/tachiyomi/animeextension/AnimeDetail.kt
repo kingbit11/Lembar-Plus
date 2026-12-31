@@ -133,7 +133,7 @@ fun AnimeDetail(
     val nextUpdate = detail?.episodes.orEmpty().map { it.date_upload }.filter { it > 0 }
         .sortedDescending().take(5)
         .takeIf { it.size >= 2 }
-        ?.let { LocalDate.fromEpochDays(((it.first() + (it.first() - it.last()) / (it.size - 1)) / 86_400_000) }
+        ?.let { LocalDate.fromEpochDays(((it.first() + (it.first() - it.last()) / (it.size - 1)) / 86_400_000)) }
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
 
     Box(Modifier.fillMaxSize()) {
