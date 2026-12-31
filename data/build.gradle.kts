@@ -19,6 +19,13 @@ android {
                 schemaOutputDirectory.set(project.file("./src/main/sqldelight"))
                 generateAsync.set(true)
             }
+            // Database anime (dari Animiru), file terpisah dari database manga
+            create("AnimeDatabase") {
+                packageName.set("tachiyomi.animedb")
+                dialect(libs.sqldelight.sqliteDialect338)
+                srcDirs.setFrom("src/main/sqldelightanime")
+                generateAsync.set(true)
+            }
         }
     }
 }
