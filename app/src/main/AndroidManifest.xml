@@ -259,6 +259,12 @@
             android:name="android.webkit.WebView.MetricsOptOut"
             android:value="true" />
 
+    <activity
+            android:name=".animeextension.AnimePlayerActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
     </application>
 
 </manifest>

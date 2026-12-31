@@ -1,6 +1,7 @@
 package eu.kanade.tachiyomi.animeextension
 
 import android.content.ActivityNotFoundException
+import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,9 @@ private class Detail(val info: SAnime, val episodes: List<SEpisode>, val seasons
 
 private fun Throwable.readable() = message ?: javaClass.simpleName
 
+private fun progressKey(source: AnimeSource, anime: SAnime, episode: SEpisode) =
+    "${source.id}|${anime.url}|${episode.url}"
+
 @Composable
 fun AnimeDetail(
     source: AnimeSource,
@@ -59,6 +63,7 @@ fun AnimeDetail(
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<SEpisode?>(null) }
+    val context = LocalContext.current
 
     LaunchedEffect(retry) {
         error = null
@@ -132,10 +137,19 @@ fun AnimeDetail(
                 )
             }
             items(current.episodes) { episode ->
+                val position = WatchProgress.read(context, progressKey(source, anime, episode))
+                val info = listOfNotNull(
+                    episode.date_upload.takeIf { it > 0 }?.let { DateFormat.getDateInstance().format(Date(it)) },
+                    when {
+                        position < 0 -> "Sudah ditonton"
+                        position > 0 -> "Lanjut dari ${DateUtils.formatElapsedTime(position / 1000)}"
+                        else -> null
+                    },
+                ).joinToString(" • ")
                 ListItem(
                     headlineContent = { Text(episode.name) },
-                    supportingContent = if (episode.date_upload > 0) {
-                        { Text(DateFormat.getDateInstance().format(Date(episode.date_upload))) }
+                    supportingContent = if (info.isNotEmpty()) {
+                        { Text(info) }
                     } else {
                         null
                     },
@@ -146,12 +160,25 @@ fun AnimeDetail(
     }
 
     playing?.let { episode ->
-        VideoDialog(source, "${anime.title} - ${episode.name}", episode, onDismiss = { playing = null })
+        VideoDialog(
+            source = source,
+            title = "${anime.title} - ${episode.name}",
+            progressKey = progressKey(source, anime, episode),
+            episode = episode,
+            onDismiss = { playing = null },
+        )
     }
 }
 
 @Composable
-private fun VideoDialog(source: AnimeSource, title: String, episode: SEpisode, onDismiss: () -> Unit) {
+private fun VideoDialog(
+    source: AnimeSource,
+    title: String,
+    progressKey: String,
+    episode: SEpisode,
+    onDismiss: () -> Unit,
+) {
+    var external by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var videos by remember { mutableStateOf<List<VideoOption>?>(null) }
@@ -186,7 +213,11 @@ private fun VideoDialog(source: AnimeSource, title: String, episode: SEpisode, o
                                 scope.launch {
                                     try {
                                         val video = resolveVideo(source, option.video)
-                                        playExternal(context, source, video, title)
+                                        if (external) {
+                                            playExternal(context, source, video, title)
+                                        } else {
+                                            AnimePlayerActivity.start(context, source, video, title, progressKey)
+                                        }
                                     } catch (e: CancellationException) {
                                         throw e
                                     } catch (e: ActivityNotFoundException) {
@@ -203,5 +234,10 @@ private fun VideoDialog(source: AnimeSource, title: String, episode: SEpisode, o
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Tutup") } },
+        dismissButton = {
+            TextButton(onClick = { external = !external }) {
+                Text(if (external) "Pemutar: luar" else "Pemutar: bawaan")
+            }
+        },
     )
 }
