@@ -51,6 +51,7 @@ private fun Throwable.readable() = message ?: javaClass.simpleName
 fun AnimeDetail(
     source: AnimeSource,
     anime: SAnime,
+    library: AnimeLibrary,
     contentPadding: PaddingValues,
     onOpenSeason: (SAnime) -> Unit,
 ) {
@@ -91,6 +92,22 @@ fun AnimeDetail(
                     Text(anime.title, style = MaterialTheme.typography.titleMedium)
                     detail?.info?.author?.let { Text(it) }
                     detail?.info?.genre?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    TextButton(
+                        onClick = {
+                            library.toggle(
+                                SavedAnime(
+                                    sourceId = source.id,
+                                    url = anime.url,
+                                    title = anime.title,
+                                    cover = detail?.info?.thumbnail_url ?: anime.thumbnail_url,
+                                    seasons = anime.fetch_type == FetchType.Seasons,
+                                    memo = anime.memo,
+                                ),
+                            )
+                        },
+                    ) {
+                        Text(if (library.contains(source.id, anime.url)) "Hapus dari pustaka" else "Simpan ke pustaka")
+                    }
                 }
             }
         }
