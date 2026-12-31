@@ -28,31 +28,72 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import coil3.compose.AsyncImage
-import eu.kanade.tachiyomi.extension.model.Extension
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import mihon.app.di.appGraph
-import mihon.data.extension.service.ExtensionStoreService
 import mihon.domain.extension.model.ContentWarning
 import java.io.File
 
-private suspend fun fetchExtensions(context: Context, url: String): List<Extension.Available> {
+private class StoreExtension(
+    val name: String,
+    val pkgName: String,
+    val apkUrl: String,
+    val iconUrl: String,
+    val lang: String,
+    val versionCode: Long,
+    val versionName: String,
+)
+
+@Serializable
+private data class IndexEntry(
+    val name: String,
+    val pkg: String,
+    val apk: String,
+    val lang: String = "all",
+    val code: Long,
+    val version: String,
+    val nsfw: Int = 0,
+)
+
+private val indexJson = Json { ignoreUnknownKeys = true }
+
+/**
+ * Membaca index.min.json langsung. repo.json sengaja tidak diikuti, karena bisa menunjuk
+ * ke format baru yang tidak cocok dengan pembaca toko komik.
+ */
+private suspend fun fetchExtensions(context: Context, url: String): List<StoreExtension> = withContext(Dispatchers.IO) {
+    require(url.startsWith("https://") && url.endsWith("/index.min.json")) {
+        "URL harus diawali https dan berakhiran /index.min.json"
+    }
     val graph = context.appGraph
-    val service = ExtensionStoreService(graph.networkHelper, graph.json, graph.protoBuf)
-    val store = service.fetch(url).getOrThrow()
     val allowed = graph.sourcePreferences.enabledContentWarnings.get()
-    return service.getExtensions(store).getOrThrow()
-        .filter { it.libVersion.toInt() in listOf(14, 16, 17) }
-        .filter { it.contentWarning != ContentWarning.NSFW || ContentWarning.NSFW in allowed }
+    val base = url.removeSuffix("/index.min.json")
+    val body = graph.networkHelper.client.newCall(GET(url)).awaitSuccess().use { it.body.string() }
+    indexJson.decodeFromString<List<IndexEntry>>(body)
+        .filter { (it.version.substringBefore('.').toIntOrNull() ?: 0) in listOf(14, 16, 17) }
+        .filter { it.nsfw != 1 || ContentWarning.NSFW in allowed }
+        .map {
+            StoreExtension(
+                name = it.name,
+                pkgName = it.pkg,
+                apkUrl = "$base/apk/${it.apk}",
+                iconUrl = "$base/icon/${it.pkg}.png",
+                lang = it.lang,
+                versionCode = it.code,
+                versionName = it.version,
+            )
+        }
         .sortedBy { it.name.removePrefix("Aniyomi: ").lowercase() }
 }
 
 /** Mengunduh APK lalu menyerahkannya ke pemasang Android. */
-private suspend fun install(context: Context, extension: Extension.Available) {
+private suspend fun install(context: Context, extension: StoreExtension) {
     require(extension.apkUrl.startsWith("https://")) { "Alamat APK harus https" }
     val file = withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, "anime_extensions").apply { mkdirs() }
@@ -80,7 +121,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
     var input by remember { mutableStateOf(url) }
     var query by remember { mutableStateOf("") }
     var request by remember { mutableIntStateOf(0) }
-    var extensions by remember { mutableStateOf(emptyList<Extension.Available>()) }
+    var extensions by remember { mutableStateOf(emptyList<StoreExtension>()) }
     var loading by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }

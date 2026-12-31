@@ -1,0 +1,67 @@
+package eu.kanade.tachiyomi.animeextension
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.model.SEpisode
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+data class HistoryEntry(val anime: SavedAnime, val episodeName: String)
+
+/** 10 anime yang terakhir ditonton, terbaru di atas. */
+object WatchHistory {
+    private var version by mutableIntStateOf(0)
+
+    private fun preferences(context: Context) =
+        context.getSharedPreferences("anime_history", Context.MODE_PRIVATE)
+
+    fun read(context: Context): List<HistoryEntry> {
+        version
+        return runCatching {
+            Json.decodeFromString<List<HistoryEntry>>(preferences(context).getString("entries", null) ?: "[]")
+        }.getOrDefault(emptyList())
+    }
+
+    fun add(context: Context, entry: HistoryEntry) {
+        val others = read(context).filterNot {
+            it.anime.sourceId == entry.anime.sourceId && it.anime.url == entry.anime.url
+        }
+        write(context, (listOf(entry) + others).take(10))
+    }
+
+    fun clear(context: Context) = write(context, emptyList())
+
+    private fun write(context: Context, entries: List<HistoryEntry>) {
+        preferences(context).edit().putString("entries", Json.encodeToString(entries)).apply()
+        version++
+    }
+}
+
+/** Episode yang diputar beserta urutan tontonnya (lama ke baru). */
+data class PlayQueue(
+    val source: AnimeSource,
+    val anime: SavedAnime,
+    val episodes: List<SEpisode>,
+    var index: Int,
+) {
+    val episode get() = episodes[index]
+    val title get() = "${anime.title} - ${episode.name}"
+    val progressKey get() = "${anime.sourceId}|${anime.url}|${episode.url}"
+    val historyEntry get() = HistoryEntry(anime, episode.name)
+
+    fun nextIndex(): Int? {
+        val number = episode.episode_number
+        // Lewati versi lain (sub/dub) dari nomor episode yang sama
+        return (index + 1 until episodes.size).firstOrNull { number < 0 || episodes[it].episode_number > number }
+    }
+}
+
+/** Sumber biasanya memberi episode terbaru lebih dulu. */
+fun watchOrder(episodes: List<SEpisode>): List<SEpisode> {
+    val oldestFirst = episodes.reversed()
+    return if (oldestFirst.all { it.episode_number >= 0 }) oldestFirst.sortedBy { it.episode_number } else oldestFirst
+}

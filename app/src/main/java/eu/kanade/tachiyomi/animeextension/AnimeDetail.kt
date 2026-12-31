@@ -64,6 +64,14 @@ fun AnimeDetail(
     var retry by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<SEpisode?>(null) }
     val context = LocalContext.current
+    val entry = SavedAnime(
+        sourceId = source.id,
+        url = anime.url,
+        title = anime.title,
+        cover = detail?.info?.thumbnail_url ?: anime.thumbnail_url,
+        seasons = anime.fetch_type == FetchType.Seasons,
+        memo = anime.memo,
+    )
 
     LaunchedEffect(retry) {
         error = null
@@ -97,20 +105,7 @@ fun AnimeDetail(
                     Text(anime.title, style = MaterialTheme.typography.titleMedium)
                     detail?.info?.author?.let { Text(it) }
                     detail?.info?.genre?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    TextButton(
-                        onClick = {
-                            library.toggle(
-                                SavedAnime(
-                                    sourceId = source.id,
-                                    url = anime.url,
-                                    title = anime.title,
-                                    cover = detail?.info?.thumbnail_url ?: anime.thumbnail_url,
-                                    seasons = anime.fetch_type == FetchType.Seasons,
-                                    memo = anime.memo,
-                                ),
-                            )
-                        },
-                    ) {
+                    TextButton(onClick = { library.toggle(entry) }) {
                         Text(if (library.contains(source.id, anime.url)) "Hapus dari pustaka" else "Simpan ke pustaka")
                     }
                 }
@@ -160,24 +155,16 @@ fun AnimeDetail(
     }
 
     playing?.let { episode ->
-        VideoDialog(
-            source = source,
-            title = "${anime.title} - ${episode.name}",
-            progressKey = progressKey(source, anime, episode),
-            episode = episode,
-            onDismiss = { playing = null },
-        )
+        val order = watchOrder(detail?.episodes.orEmpty())
+        VideoDialog(PlayQueue(source, entry, order, order.indexOf(episode)), onDismiss = { playing = null })
     }
 }
 
 @Composable
-private fun VideoDialog(
-    source: AnimeSource,
-    title: String,
-    progressKey: String,
-    episode: SEpisode,
-    onDismiss: () -> Unit,
-) {
+private fun VideoDialog(queue: PlayQueue, onDismiss: () -> Unit) {
+    val source = queue.source
+    val episode = queue.episode
+    val title = queue.title
     var external by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -215,8 +202,10 @@ private fun VideoDialog(
                                         val video = resolveVideo(source, option.video)
                                         if (external) {
                                             playExternal(context, source, video, title)
+                                            WatchHistory.add(context, queue.historyEntry)
                                         } else {
-                                            AnimePlayerActivity.start(context, source, video, title, progressKey)
+                                            AnimePlayerActivity.start(context, queue, video, option.label)
+                                            onDismiss()
                                         }
                                     } catch (e: CancellationException) {
                                         throw e

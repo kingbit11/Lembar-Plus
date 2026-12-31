@@ -145,6 +145,7 @@ fun AnimeExtensionsScreen() {
         },
     ) { contentPadding ->
         val list = extensions
+        val history = WatchHistory.read(context)
         when {
             browse.showStore -> AnimeStore(contentPadding, reload)
             source != null && anime != null -> key(anime) {
@@ -163,24 +164,29 @@ fun AnimeExtensionsScreen() {
                 Modifier.padding(contentPadding).padding(16.dp),
             )
             else -> LazyColumn(contentPadding = contentPadding) {
+                if (history.isNotEmpty()) {
+                    item {
+                        ListItem(
+                            headlineContent = { Text("Riwayat tonton", style = MaterialTheme.typography.titleMedium) },
+                            trailingContent = { TextButton(onClick = { WatchHistory.clear(context) }) { Text("Hapus") } },
+                        )
+                    }
+                    items(history) { entry ->
+                        val owner = list.flatMap { it.sources }.firstOrNull { it.id == entry.anime.sourceId }
+                        val info = if (owner == null) "Ekstensi tidak tersedia" else entry.episodeName
+                        SavedRow(entry.anime, info) { owner?.let { browse.openSaved(it, entry.anime.toSAnime()) } }
+                    }
+                }
                 if (library.entries.isNotEmpty()) {
                     item { ListItem(headlineContent = { Text("Pustaka anime", style = MaterialTheme.typography.titleMedium) }) }
                     items(library.entries) { saved ->
                         val owner = list.flatMap { it.sources }.firstOrNull { it.id == saved.sourceId }
-                        ListItem(
-                            headlineContent = { Text(saved.title) },
-                            supportingContent = { Text(owner?.name ?: "Ekstensi tidak tersedia") },
-                            leadingContent = {
-                                AsyncImage(
-                                    model = saved.cover,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.width(40.dp).aspectRatio(2f / 3f),
-                                )
-                            },
-                            modifier = Modifier.clickable { owner?.let { browse.openSaved(it, saved.toSAnime()) } },
-                        )
+                        SavedRow(saved, owner?.name ?: "Ekstensi tidak tersedia") {
+                            owner?.let { browse.openSaved(it, saved.toSAnime()) }
+                        }
                     }
+                }
+                if (history.isNotEmpty() || library.entries.isNotEmpty()) {
                     item { ListItem(headlineContent = { Text("Ekstensi", style = MaterialTheme.typography.titleMedium) }) }
                 }
                 list.forEach { extension ->
@@ -225,6 +231,23 @@ fun AnimeExtensionsScreen() {
             dismissButton = { TextButton(onClick = { toTrust = null }) { Text("Batal") } },
         )
     }
+}
+
+@Composable
+private fun SavedRow(anime: SavedAnime, info: String, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(anime.title) },
+        supportingContent = { Text(info) },
+        leadingContent = {
+            AsyncImage(
+                model = anime.cover,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.width(40.dp).aspectRatio(2f / 3f),
+            )
+        },
+        modifier = Modifier.clickable(onClick = onClick),
+    )
 }
 
 @Composable

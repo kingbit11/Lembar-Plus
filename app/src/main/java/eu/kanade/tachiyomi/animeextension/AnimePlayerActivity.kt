@@ -3,6 +3,10 @@ package eu.kanade.tachiyomi.animeextension
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
@@ -12,6 +16,8 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -21,9 +27,10 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
-import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -48,13 +55,7 @@ object WatchProgress {
     }
 }
 
-private class PlayerRequest(
-    val video: Video,
-    val headers: Map<String, String>,
-    val client: OkHttpClient,
-    val title: String,
-    val key: String,
-)
+private class PlayerRequest(val queue: PlayQueue, val video: Video, val label: String)
 
 private fun subtitleMime(url: String) = when (url.substringBefore('?').substringAfterLast('.').lowercase()) {
     "srt" -> MimeTypes.APPLICATION_SUBRIP
@@ -65,37 +66,90 @@ private fun subtitleMime(url: String) = when (url.substringBefore('?').substring
 class AnimePlayerActivity : ComponentActivity() {
 
     private var player: ExoPlayer? = null
-    private var key: String? = null
+    private var http: OkHttpDataSource.Factory? = null
+    private var queue: PlayQueue? = null
+    private var nextButton: Button? = null
+    private var label = ""
+    private var switching = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val current = request ?: return finish()
-        key = current.key
+        queue = current.queue
 
-        val http = OkHttpDataSource.Factory(current.client).setDefaultRequestProperties(current.headers)
+        // Tanpa batas waktu total, agar video panjang tidak terputus
+        val client = ((current.queue.source as? AnimeHttpSource)?.client ?: OkHttpClient()).newBuilder()
+            .callTimeout(0, TimeUnit.SECONDS)
+            .build()
+        val factory = OkHttpDataSource.Factory(client)
+        http = factory
         val exo = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, factory)))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .build()
         player = exo
 
+        val button = Button(this)
+        button.text = "Episode berikutnya"
+        button.visibility = View.GONE
+        button.setOnClickListener { playNext() }
+        nextButton = button
+
         val view = PlayerView(this)
+        view.setControllerVisibilityListener(
+            PlayerView.ControllerVisibilityListener { visibility ->
+                button.visibility = if (queue?.nextIndex() == null) View.GONE else visibility
+            },
+        )
         view.player = exo
         view.keepScreenOn = true
         view.setShowSubtitleButton(true)
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
-        setContentView(view)
-        WindowCompat.getInsetsController(window, view).apply {
+
+        val corner = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END,
+        )
+        corner.setMargins(0, 48, 48, 0)
+        val root = FrameLayout(this)
+        root.addView(view)
+        root.addView(button, corner)
+        setContentView(root)
+        WindowCompat.getInsetsController(window, root).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
 
-        val url = current.video.videoUrl
+        exo.addListener(
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    toast("Gagal memutar: ${error.errorCodeName}")
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED) playNext()
+                }
+            },
+        )
+        play(current.video, current.label, autoPlay = true)
+    }
+
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    private fun play(video: Video, videoLabel: String, autoPlay: Boolean) {
+        val exo = player ?: return
+        val current = queue ?: return
+        label = videoLabel
+        val headers = video.headers ?: (current.source as? AnimeHttpSource)?.headers
+        http?.setDefaultRequestProperties(headers?.toMap().orEmpty())
+
+        val url = video.videoUrl
         val item = MediaItem.Builder()
             .setUri(url)
             .setSubtitleConfigurations(
-                current.video.subtitleTracks.map {
+                video.subtitleTracks.map {
                     MediaItem.SubtitleConfiguration.Builder(it.url.toUri())
                         .setMimeType(subtitleMime(it.url))
                         .setLabel(it.lang)
@@ -105,27 +159,49 @@ class AnimePlayerActivity : ComponentActivity() {
         if (url.contains(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         if (url.contains(".mpd")) item.setMimeType(MimeTypes.APPLICATION_MPD)
 
-        exo.addListener(
-            object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    val text = "Gagal memutar: ${error.errorCodeName}"
-                    Toast.makeText(this@AnimePlayerActivity, text, Toast.LENGTH_LONG).show()
-                }
-            },
-        )
-        exo.setMediaItem(item.build(), WatchProgress.read(this, current.key).coerceAtLeast(0L))
+        exo.setMediaItem(item.build(), WatchProgress.read(this, current.progressKey).coerceAtLeast(0L))
         exo.prepare()
-        exo.playWhenReady = true
-        Toast.makeText(this, current.title, Toast.LENGTH_SHORT).show()
+        exo.playWhenReady = autoPlay
+        WatchHistory.add(this, current.historyEntry)
+        toast(current.title)
+    }
+
+    private fun playNext() {
+        val current = queue ?: return
+        val index = current.nextIndex() ?: return
+        if (switching) return
+        switching = true
+        toast("Memuat episode berikutnya…")
+        lifecycleScope.launch {
+            try {
+                val options = loadVideos(current.source, current.episodes[index])
+                val option = options.firstOrNull { it.label == label }
+                    ?: options.firstOrNull()
+                    ?: error("Tidak ada video")
+                val video = resolveVideo(current.source, option.video)
+                check(!video.usesHttpServer()) { "Video ini butuh server lokal, belum didukung" }
+                saveProgress()
+                current.index = index
+                nextButton?.visibility = View.GONE
+                play(video, option.label, lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                toast("Gagal: ${e.message ?: e.javaClass.simpleName}")
+            }
+            switching = false
+        }
+    }
+
+    private fun saveProgress() {
+        val exo = player ?: return
+        val current = queue ?: return
+        WatchProgress.save(this, current.progressKey, exo.currentPosition, exo.duration)
     }
 
     override fun onPause() {
-        val exo = player
-        val current = key
-        if (exo != null && current != null) {
-            WatchProgress.save(this, current, exo.currentPosition, exo.duration)
-            exo.pause()
-        }
+        saveProgress()
+        player?.pause()
         super.onPause()
     }
 
@@ -138,15 +214,9 @@ class AnimePlayerActivity : ComponentActivity() {
     companion object {
         private var request: PlayerRequest? = null
 
-        fun start(context: Context, source: AnimeSource, video: Video, title: String, key: String) {
+        fun start(context: Context, queue: PlayQueue, video: Video, label: String) {
             check(!video.usesHttpServer()) { "Video ini butuh server lokal, belum didukung" }
-            val http = source as? AnimeHttpSource
-            // Tanpa batas waktu total, agar video panjang tidak terputus
-            val client = (http?.client ?: OkHttpClient()).newBuilder()
-                .callTimeout(0, TimeUnit.SECONDS)
-                .build()
-            val headers = (video.headers ?: http?.headers)?.toMap().orEmpty()
-            request = PlayerRequest(video, headers, client, title, key)
+            request = PlayerRequest(queue.copy(), video, label)
             context.startActivity(Intent(context, AnimePlayerActivity::class.java))
         }
     }
