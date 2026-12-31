@@ -78,7 +78,10 @@ valkyrie = "0.5.2"
 webgpuviewer = "61"
 xmlutil = "1.0.2"
 
+nanohttpd = "2.3.1"
+
 [libraries]
+nanohttpd = { module = "org.nanohttpd:nanohttpd", version.ref = "nanohttpd" }
 aboutLibraries-compose = { module = "com.mikepenz:aboutlibraries-compose-m3", version.ref = "aboutLibraries" }
 android-desugar = { module = "com.android.tools:desugar_jdk_libs", version.ref = "android-desugar" }
 android-gradle = { module = "com.android.tools.build:gradle", version.ref = "android-gradle" }
