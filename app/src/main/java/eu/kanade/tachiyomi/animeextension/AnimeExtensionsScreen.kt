@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil3.compose.AsyncImage
@@ -63,6 +64,7 @@ class AnimeBrowseViewModel : ViewModel() {
     var grid by mutableStateOf(AnimeGridState())
         private set
     private var fromLibrary = false
+    var showStore by mutableStateOf(false)
 
     // Anime yang sedang dibuka; musim ditumpuk di atas anime induknya
     val stack = mutableStateListOf<SAnime>()
@@ -85,7 +87,9 @@ class AnimeBrowseViewModel : ViewModel() {
     }
 
     fun back() {
-        if (stack.isNotEmpty()) {
+        if (showStore) {
+            showStore = false
+        } else if (stack.isNotEmpty()) {
             stack.removeAt(stack.lastIndex)
             if (stack.isEmpty() && fromLibrary) source = null
         } else if (grid.query.isNotEmpty()) {
@@ -116,22 +120,33 @@ fun AnimeExtensionsScreen() {
     val library = remember { AnimeLibrary(context) }
     val source = browse.source
     val anime = browse.stack.lastOrNull()
-    val up: () -> Unit = { if (browse.source != null) browse.back() else navigator.pop() }
+    val up: () -> Unit = { if (browse.source != null || browse.showStore) browse.back() else navigator.pop() }
 
     LaunchedEffect(reload) { extensions = AnimeExtensionLoader.load(context) }
-    BackHandler(enabled = source != null) { browse.back() }
+    BackHandler(enabled = source != null || browse.showStore) { browse.back() }
+    // Pindai ulang setelah kembali dari pemasang Android
+    LifecycleResumeEffect(Unit) {
+        reload++
+        onPauseOrDispose {}
+    }
 
     Scaffold(
         topBar = { scrollBehavior ->
             AppBar(
-                title = anime?.title ?: source?.name ?: "Ekstensi anime",
-                navigateUp = up.takeIf { source != null || showBack },
+                title = if (browse.showStore) "Toko ekstensi anime" else anime?.title ?: source?.name ?: "Ekstensi anime",
+                navigateUp = up.takeIf { source != null || browse.showStore || showBack },
+                actions = {
+                    if (source == null && !browse.showStore) {
+                        TextButton(onClick = { browse.showStore = true }) { Text("Toko") }
+                    }
+                },
                 scrollBehavior = scrollBehavior,
             )
         },
     ) { contentPadding ->
         val list = extensions
         when {
+            browse.showStore -> AnimeStore(contentPadding, reload)
             source != null && anime != null -> key(anime) {
                 AnimeDetail(source, anime, library, contentPadding, onOpenSeason = { browse.stack.add(it) })
             }
@@ -144,7 +159,7 @@ fun AnimeExtensionsScreen() {
             )
             list == null -> LinearProgressIndicator(Modifier.padding(contentPadding).fillMaxWidth())
             list.isEmpty() -> Text(
-                "Belum ada ekstensi anime. Pasang APK ekstensi anime (lib 14, 16, atau 17), lalu buka layar ini lagi.",
+                "Belum ada ekstensi anime. Ketuk Toko untuk memasangnya.",
                 Modifier.padding(contentPadding).padding(16.dp),
             )
             else -> LazyColumn(contentPadding = contentPadding) {
