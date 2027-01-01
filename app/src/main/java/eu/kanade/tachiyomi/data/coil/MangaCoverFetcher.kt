@@ -14,6 +14,8 @@ import coil3.getOrDefault
 import coil3.request.Options
 import com.hippo.unifile.UniFile
 import eu.kanade.tachiyomi.animeextension.AnimeExtensionLoader
+import eu.kanade.tachiyomi.animeextension.CloudStreamNetwork
+import eu.kanade.tachiyomi.animeextension.CloudStreamSource
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.Companion.USE_CUSTOM_COVER_KEY
 import eu.kanade.tachiyomi.network.await
@@ -383,7 +385,10 @@ private fun HttpSource.asCoverSource() = CoverSource(client, headers)
 private suspend fun coverSource(context: Context, sourceManager: SourceManager, sourceId: Long): CoverSource? {
     val mangaSource = sourceManager.get(sourceId) as? HttpSource
     return mangaSource?.asCoverSource()
-        ?: AnimeExtensionLoader.httpSource(context, sourceId)?.let { CoverSource(it.client, it.headers) }
+        ?: AnimeExtensionLoader.httpSource(context, sourceId)?.let {
+            val client = if (it is CloudStreamSource) CloudStreamNetwork.posterClient(it.baseUrl) else it.client
+            CoverSource(client, it.headers)
+        }
 }
 
 data class ChapterThumbnailImage(val sourceId: Long, val url: String)

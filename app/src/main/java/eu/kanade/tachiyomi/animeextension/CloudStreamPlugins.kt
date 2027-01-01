@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.animeextension
 
+import android.app.Application
 import android.content.Context
+import androidx.compose.runtime.mutableStateMapOf
 import com.lagradost.api.setContext
 import com.lagradost.cloudstream3.APIHolder
 import com.lagradost.cloudstream3.app
@@ -51,7 +53,7 @@ data class CsPlugin(
             lang = json.optString("language"),
             description = json.optString("description"),
             nsfw = json.optJSONArray("tvTypes")?.toString()?.contains("\"NSFW\"") == true,
-            iconUrl = json.optString("iconUrl").replace("%size%", "96"),
+            iconUrl = json.optString("iconUrl").replace("%size%", "96").replace("%exact_size%", "96"),
         )
     }
 }
@@ -65,6 +67,20 @@ object CloudStreamPlugins {
     val errors = ConcurrentHashMap<String, String>()
 
     private val client get() = Injekt.get<NetworkHelper>().client
+
+    // Bisa diamati layar, supaya ikon muncul begitu toko selesai dimuat
+    private val icons = mutableStateMapOf<String, String>()
+
+    private fun iconPrefs() = Injekt.get<Application>().getSharedPreferences("cloudstream_icons", Context.MODE_PRIVATE)
+
+    /** Alamat ikon plugin dari toko yang terakhir dimuat. */
+    fun iconUrl(internalName: String): String? = icons[internalName] ?: iconPrefs().getString(internalName, null)
+
+    private fun rememberIcon(plugin: CsPlugin) {
+        if (!plugin.iconUrl.startsWith("http")) return
+        icons[plugin.internalName] = plugin.iconUrl
+        iconPrefs().edit().putString(plugin.internalName, plugin.iconUrl).apply()
+    }
 
     private fun prefs(context: Context) = context.getSharedPreferences("cloudstream_plugins", Context.MODE_PRIVATE)
 
@@ -93,6 +109,7 @@ object CloudStreamPlugins {
                 // Status 0 berarti pembuatnya menandai plugin sedang mati
                 .filter { it.optInt("status", 1) != 0 }
                 .map { CsPlugin.from(it) }
+                .onEach { rememberIcon(it) }
         }
     }
 

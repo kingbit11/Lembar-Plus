@@ -67,6 +67,19 @@ import tachiyomi.presentation.core.util.secondaryItemAlpha
 /** Ikon aplikasi ekstensi, sama seperti di daftar ekstensi komik. */
 @Composable
 fun AnimeExtensionIcon(pkgName: String?) {
+    // Plugin CloudStream bukan aplikasi terpasang; ikonnya dari alamat di toko
+    if (pkgName != null && pkgName.startsWith("cs:")) {
+        val fallback = painterResource(R.mipmap.ic_default_source)
+        AsyncImage(
+            model = CloudStreamPlugins.iconUrl(pkgName.removePrefix("cs:")),
+            contentDescription = null,
+            modifier = Modifier.size(48.dp),
+            placeholder = fallback,
+            error = fallback,
+            fallback = fallback,
+        )
+        return
+    }
     val context = LocalContext.current
     val icon = remember(pkgName) {
         pkgName?.let {

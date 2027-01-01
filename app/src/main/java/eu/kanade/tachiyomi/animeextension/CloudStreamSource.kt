@@ -98,6 +98,9 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
         it.url = url
         it.title = name
         it.thumbnail_url = poster(posterUrl, posterHeaders)
+        if (it.thumbnail_url == null) {
+            CloudStreamNetwork.reportPoster(api.name, "plugin tidak memberi alamat sampul")
+        }
     }
 
     private fun poster(url: String?, headers: Map<String, String>?): String? {

@@ -36,6 +36,7 @@ fun CloudStreamStore(plugins: List<CsPlugin>, onChanged: () -> Unit) {
             val outdated = current != null && plugin.version > current.version
             ListItem(
                 headlineContent = { Text(plugin.name) },
+                leadingContent = { AnimeExtensionIcon("cs:${plugin.internalName}") },
                 supportingContent = {
                     val error = CloudStreamPlugins.errors[plugin.internalName]
                     Text(error ?: "${plugin.lang.uppercase()} · v${plugin.version} · ${plugin.description}")
