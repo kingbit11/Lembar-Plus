@@ -26,9 +26,7 @@ object WatchHistory {
 
     fun read(context: Context): List<HistoryEntry> {
         version
-        return runCatching {
-            Json.decodeFromString<List<HistoryEntry>>(preferences(context).getString("entries", null) ?: "[]")
-        }.getOrDefault(emptyList())
+        return preferences(context).readList("entries")
     }
 
     fun add(context: Context, entry: HistoryEntry) {

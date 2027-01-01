@@ -124,9 +124,7 @@ object AnimeUpdates {
 
     fun read(context: Context): List<AnimeUpdate> {
         version
-        return runCatching {
-            Json.decodeFromString<List<AnimeUpdate>>(preferences(context).getString("entries", null) ?: "[]")
-        }.getOrDefault(emptyList())
+        return preferences(context).readList("entries")
     }
 
     /** Mencatat episode yang ada sekarang; yang belum pernah tercatat masuk ke Pembaruan. */

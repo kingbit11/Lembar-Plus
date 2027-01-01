@@ -106,9 +106,7 @@ object AnimeDownloads {
     fun read(context: Context): List<DownloadItem> {
         val current = version
         decoded?.takeIf { it.first == current }?.let { return it.second }
-        return runCatching {
-            Json.decodeFromString<List<DownloadItem>>(preferences(context).getString("items", null) ?: "[]")
-        }.getOrDefault(emptyList()).also { decoded = current to it }
+        return preferences(context).readList<DownloadItem>("items").also { decoded = current to it }
     }
 
     private fun write(context: Context, items: List<DownloadItem>) {

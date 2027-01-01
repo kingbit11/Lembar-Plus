@@ -11,6 +11,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Other` - for technical stuff.
 
 ## [Unreleased]
+### Fixed
+- Damaged anime data is no longer silently replaced with an empty list
+
 ### Changed
 - Redesign Lembar with indigo and amber colors, card lists, a tiled More screen, grouped updates and five library recommendations ([@kingbit11](https://github.com/kingbit11))
 

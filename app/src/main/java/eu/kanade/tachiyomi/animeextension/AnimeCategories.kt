@@ -34,9 +34,7 @@ object AnimeCategories {
 
     fun all(context: Context): List<String> {
         version
-        return runCatching {
-            Json.decodeFromString<List<String>>(preferences(context).getString("names", null) ?: "[]")
-        }.getOrDefault(emptyList())
+        return preferences(context).readList("names")
     }
 
     fun of(context: Context, anime: SavedAnime): String? {

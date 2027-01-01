@@ -39,9 +39,7 @@ class AnimeLibrary(context: Context) {
     var entries by mutableStateOf(load())
         private set
 
-    private fun load(): List<SavedAnime> = runCatching {
-        Json.decodeFromString<List<SavedAnime>>(preferences.getString("entries", null) ?: "[]")
-    }.getOrDefault(emptyList())
+    private fun load(): List<SavedAnime> = preferences.readList("entries")
 
     fun contains(sourceId: Long, url: String) = entries.any { it.sourceId == sourceId && it.url == url }
 
