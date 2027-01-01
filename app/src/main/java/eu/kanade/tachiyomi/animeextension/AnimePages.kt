@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.animeextension
 
+import androidx.compose.runtime.mutableStateListOf
+import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -195,10 +197,7 @@ fun AnimeMigrateSearch(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val category = AnimeCategories.of(context, from)
-                        library.replace(from, to)
-                        AnimeMigration.move(context, from, to)
-                        AnimeCategories.assign(context, to, category)
+                        migrate(context, library, from, to)
                         target = null
                         onDone()
                     },
@@ -209,15 +208,110 @@ fun AnimeMigrateSearch(
     }
 }
 
+private fun migrate(context: Context, library: AnimeLibrary, from: SavedAnime, to: SavedAnime) {
+    val category = AnimeCategories.of(context, from)
+    library.replace(from, to)
+    AnimeMigration.move(context, from, to)
+    AnimeCategories.assign(context, to, category)
+}
+
+private fun titleKey(title: String) = title.lowercase().filter { it.isLetterOrDigit() }
+
+/** Hanya judul yang sama persis (abaikan spasi dan tanda baca), supaya tidak salah pindah. */
+private suspend fun findMatch(source: AnimeSource, from: SavedAnime): SavedAnime? = try {
+    val results = withContext(Dispatchers.IO) {
+        withTimeout(20_000) { source.getSearchAnime(1, from.title, source.getFilterList()).animes }
+    }
+    results.firstOrNull { titleKey(it.title) == titleKey(from.title) }?.let {
+        SavedAnime(source.id, it.url, it.title, it.thumbnail_url, it.fetch_type == FetchType.Seasons, it.memo)
+    }
+} catch (e: TimeoutCancellationException) {
+    null
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Throwable) {
+    null
+}
+
 @Composable
-fun AnimeMigrateList(contentPadding: PaddingValues, entries: List<SavedAnime>, onPick: (SavedAnime) -> Unit) {
+fun AnimeMigrateList(
+    contentPadding: PaddingValues,
+    entries: List<SavedAnime>,
+    sources: List<AnimeSource>,
+    library: AnimeLibrary,
+    onPick: (SavedAnime) -> Unit,
+) {
+    val context = LocalContext.current
+    var choosing by remember { mutableStateOf(false) }
+    var target by remember { mutableStateOf<AnimeSource?>(null) }
+    val found = remember { mutableStateListOf<Pair<SavedAnime, SavedAnime?>>() }
+
+    LaunchedEffect(target) {
+        found.clear()
+        val source = target ?: return@LaunchedEffect
+        entries.toList().forEach { found.add(it to findMatch(source, it)) }
+    }
+
     LazyColumn(contentPadding = contentPadding) {
+        if (entries.isNotEmpty()) {
+            item {
+                TextButton(onClick = { choosing = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                    Text("Pindahkan semua ke sumber lain")
+                }
+            }
+        }
         items(entries) { anime ->
             ListItem(
                 headlineContent = { Text(anime.title) },
                 trailingContent = { TextButton(onClick = { onPick(anime) }) { Text("Pindahkan") } },
             )
         }
+    }
+
+    if (choosing) {
+        AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text("Pindahkan ke sumber mana?") },
+            text = {
+                LazyColumn {
+                    items(sources) { source ->
+                        TextButton(
+                            onClick = {
+                                target = source
+                                choosing = false
+                            },
+                        ) { Text(source.name) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { choosing = false }) { Text("Batal") } },
+        )
+    }
+
+    target?.let {
+        val matches = found.count { pair -> pair.second != null }
+        AlertDialog(
+            onDismissRequest = { target = null },
+            title = { Text("Diperiksa ${found.size}/${entries.size}") },
+            text = {
+                LazyColumn {
+                    items(found) { (from, to) ->
+                        Text("${from.title} → ${to?.title ?: "tidak ditemukan"}", Modifier.padding(vertical = 4.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = matches > 0 && found.size == entries.size,
+                    onClick = {
+                        val pairs = found.toList()
+                        target = null
+                        pairs.forEach { (from, to) -> if (to != null) migrate(context, library, from, to) }
+                    },
+                ) { Text("Pindahkan $matches") }
+            },
+            dismissButton = { TextButton(onClick = { target = null }) { Text("Batal") } },
+        )
     }
 }
 

@@ -261,6 +261,29 @@ object AnimeDownloads {
         version++
     }
 
+    /** Memindahkan catatan unduhan ke anime pengganti; filenya tetap. */
+    fun move(context: Context, from: SavedAnime, to: SavedAnime, match: (String, Float) -> SEpisode?) {
+        val prefix = from.episodeKey("")
+        val items = read(context)
+        val taken = items.map { it.key }.toMutableSet()
+        val moved = items.map { item ->
+            // HLS/DASH yang belum selesai dibiarkan karena pekerjaannya terikat kunci lama
+            if (!item.key.startsWith(prefix) || (item.stream != null && !item.done)) return@map item
+            val episode = match(item.key.removePrefix(prefix), item.episodeNumber) ?: return@map item
+            val key = to.episodeKey(episode)
+            if (!taken.add(key)) return@map item
+            item.copy(
+                key = key,
+                anime = to,
+                title = "${to.title} - ${episode.name}",
+                episodeName = episode.name,
+                episodeNumber = episode.episode_number,
+                memo = episode.memo,
+            )
+        }
+        write(context, moved)
+    }
+
     fun find(context: Context, key: String) = read(context).firstOrNull { it.key == key }
 
     private fun enqueue(context: Context, source: AnimeSource, video: Video, item: DownloadItem, client: OkHttpClient) {

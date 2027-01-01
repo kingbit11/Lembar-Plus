@@ -302,6 +302,8 @@ fun AnimeExtensionsScreen() {
             overlay is AnimePage.MigrateList -> AnimeMigrateList(
                 contentPadding,
                 library.entries.filter { it.sourceId == overlay.sourceId },
+                enabled.filterNot { it.id == overlay.sourceId },
+                library,
             ) { browse.overlay = AnimePage.Search(AnimeSearchState(it.title, from = it)) }
             overlay is AnimePage.Search && overlay.state.from != null -> AnimeMigrateSearch(
                 contentPadding,

@@ -37,8 +37,10 @@ android {
     defaultConfig {
         applicationId = "com.lembar.plus"
 
-        versionCode = 41
-        versionName = "0.21.3"
+        // Nomor build dari CI, supaya tiap rilis lebih baru dari sebelumnya
+        val appBuild = providers.environmentVariable("APP_BUILD").orNull?.toInt()
+        versionCode = 41 + (appBuild ?: 0)
+        versionName = providers.environmentVariable("APP_VERSION").orNull ?: "1.0.0"
 
         buildConfigField("boolean", "TELEMETRY_INCLUDED", "${Config.includeTelemetry}")
         buildConfigField("boolean", "UPDATER_ENABLED", "${Config.enableUpdater}")

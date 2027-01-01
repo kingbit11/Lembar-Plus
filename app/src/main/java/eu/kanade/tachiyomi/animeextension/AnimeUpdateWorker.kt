@@ -52,7 +52,12 @@ class AnimeUpdateWorker(context: Context, params: WorkerParameters) : CoroutineW
     companion object {
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<AnimeUpdateWorker>(6, TimeUnit.HOURS)
-                .setConstraints(Constraints(requiredNetworkType = NetworkType.CONNECTED, requiresBatteryNotLow = true))
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .setRequiresBatteryNotLow(true)
+                        .build(),
+                )
                 .setInitialDelay(1, TimeUnit.HOURS)
                 .build()
             WorkManager.getInstance(context)

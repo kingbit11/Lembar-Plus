@@ -196,7 +196,7 @@ object AnimeUpdates {
                         try {
                             val source = AnimeExtensionLoader.httpSource(context, saved.sourceId) ?: return@withPermit
                             val episodes = fetch(source, saved)
-                            lock.withLock { if (record(context, saved, episodes)) found += saved.title }
+                            lock.withLock { if (record(context, saved, episodes)) found.add(saved.title) }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Throwable) {

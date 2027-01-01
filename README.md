@@ -4,9 +4,10 @@
 
 <h1 align="center">Lembar Plus</h1>
 
-<p align="center">Aplikasi Android untuk membaca komik, manga, dan manhwa, dengan dukungan ekstensi.</p>
+<p align="center">Aplikasi Android untuk membaca komik dan menonton anime lewat ekstensi.</p>
 
 <p align="center">
+  <a href="https://github.com/kingbit11/Lembar-Plus/releases/latest"><img src="https://img.shields.io/github/v/release/kingbit11/Lembar-Plus?label=Rilis" alt="Rilis terbaru"></a>
   <a href="https://github.com/kingbit11/Lembar-Plus/actions/workflows/build.yml"><img src="https://github.com/kingbit11/Lembar-Plus/actions/workflows/build.yml/badge.svg" alt="Status build"></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
   <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin dan Jetpack Compose">
@@ -14,80 +15,55 @@
   <img src="https://img.shields.io/badge/Lisensi-GPL%203.0-blue" alt="Lisensi GPL 3.0">
 </p>
 
-<p align="center">
-</p>
-
 ## Apa itu Lembar Plus?
 
-Lembar Plus adalah pembaca komik yang dibangun dari kode sumber terbuka [Mihon](https://github.com/mihonapp/mihon), dengan nama, ikon, warna, dan sebagian tampilan yang baru. Simpan komik favorit di Pustaka, ikuti chapter terbarunya, lalu baca online atau offline.
+Pembaca komik dan pemutar anime untuk Android, dibangun dari [Mihon](https://github.com/mihonapp/mihon) dengan bagian anime dari [Animiru](https://github.com/animiruorg/Animiru).
 
-Lembar Plus **tidak menyediakan komik** dan tidak membawa ekstensi atau toko ekstensi bawaan.
+Lembar Plus **tidak menyediakan komik atau video** dan tidak membawa ekstensi maupun toko ekstensi bawaan.
 
 ## Fitur
 
-- **5 rekomendasi** di Pustaka yang bisa digeser dan berganti otomatis.
-- **Pustaka** dengan kategori, pencarian, filter, dan pengurutan.
-- **Pembaruan** chapter baru dan **Riwayat** bacaan.
-- **Pembaca fleksibel**: geser ke kiri atau kanan, vertikal, dan gaya webtoon.
-- **Unduh chapter** untuk dibaca tanpa internet.
-- **Ekstensi** (lib 1.6) dan **Sumber lokal** untuk file milikmu sendiri.
-- **WebView** bawaan untuk menyelesaikan cek robot dari situs.
-- **Cadangkan dan pulihkan** data.
-- **Tampilan baru**: warna nila dan kuning, menu Lainnya berbentuk petak, daftar dan pengaturan berbentuk kartu, chapter baru digabung per judul, dan ikon baru.
+**Komik**
 
-## Dukungan anime (sedang dikerjakan)
+- Pustaka berkategori, pencarian, filter, dan pengurutan.
+- Pembaca geser, vertikal, dan webtoon.
+- Unduhan, pembaruan chapter, riwayat, dan sumber lokal.
 
-Dukungan anime dari [Animiru](https://github.com/animiruorg/Animiru) digabung bertahap. Saat ini baru **API sumber anime** yang terpasang, jadi **anime belum bisa ditonton**. Tahap berikutnya: database, pemuat ekstensi, layar, dan pemutar video.
+**Anime**
 
-## Menu aplikasi
+- Pemutar bawaan dengan subtitle dan lewati intro.
+- Pustaka, kategori, pembaruan episode, dan lanjut tonton.
+- Unduh episode, pencarian semua sumber, dan pindah sumber.
 
-| Menu | Isi |
-| --- | --- |
-| Pustaka | Komik yang kamu simpan dan banner rekomendasi |
-| Pembaruan | Chapter terbaru dari komik di Pustaka |
-| Riwayat | Komik yang terakhir dibaca |
-| Jelajahi | Sumber, ekstensi, dan migrasi |
-| Lainnya | Antrean unduhan, kategori, statistik, dan pengaturan |
+**Umum**
 
-## Memasang aplikasi
+- Cadangkan dan pulihkan data.
+- Pembaruan aplikasi langsung dari aplikasi.
 
-1. Buka tab [Actions](https://github.com/kingbit11/Lembar-Plus/actions) (perlu login GitHub), pilih build bercentang hijau.
-2. Unduh `lembar-plus-apk` di bagian Artifacts, lalu ekstrak.
-3. Pasang APK universal. Jika pemasangan ditolak karena tanda tangan berbeda, cadangkan data lalu hapus versi lama.
+## Memasang
 
-## Cara memakai
+1. Buka [rilis terbaru](https://github.com/kingbit11/Lembar-Plus/releases/latest).
+2. Unduh APK **universal** (atau `arm64-v8a` untuk sebagian besar HP baru).
+3. Buka file-nya dan izinkan pemasangan dari sumber tersebut.
 
-1. **Pasang ekstensi** atau siapkan file lokal (lihat di bawah).
-2. Buka **Jelajahi > Sumber**, pilih sumber, lalu cari komik.
-3. Buka komik dan tambahkan ke **Pustaka**.
-4. Ketuk chapter untuk membaca, atau unduh untuk dibaca nanti.
-5. Ketuk banner rekomendasi untuk membuka komiknya.
+Kalau pemasangan ditolak karena tanda tangan berbeda, cadangkan data lalu hapus versi lama.
 
-Banner berisi sampai 5 judul dari maksimal 5 ekstensi acak, tidak menyertakan ekstensi 18+, dan baru muncul jika Pustaka sudah berisi.
+## Memperbarui
 
-## Memasang ekstensi
+Saat ada versi baru, aplikasi menampilkan daftar perubahannya saat dibuka. Pilih **Unduh** lalu **Pasang**, **Buka di GitHub**, atau **Nanti**. Bisa juga dicek dari **Lainnya > Tentang**.
 
-1. Buka **Jelajahi > Ekstensi**, ketuk ikon **Tempat ekstensi**.
-2. Ketuk **Tambah**, tempel URL toko ekstensi, lalu konfirmasi.
-3. Kembali ke tab **Ekstensi**, ketuk **Pasang** pada ekstensi yang diinginkan.
-4. Ketuk **Percaya** hanya jika kamu yakin dengan pembuatnya.
-5. Sumbernya muncul di tab **Sumber**.
+## Ekstensi
 
-Hanya ekstensi **lib 1.6** yang didukung. Contoh untuk pemilik server [Kavita](https://www.kavitareader.com):
+1. Buka **Jelajahi > Ekstensi** dan tambahkan URL toko ekstensi (`index.min.json`).
+2. Pasang ekstensi, lalu ketuk **Percaya** hanya jika kamu yakin dengan pembuatnya.
 
-```
-https://raw.githubusercontent.com/Kareadita/tach-extension/repo/index.min.json
-```
-
-### Tanpa ekstensi
-
-Taruh file di `local/Judul Komik/Chapter 1.cbz` di dalam folder penyimpanan Lembar Plus, lalu buka **Sumber lokal**.
+Komik mendukung ekstensi **lib 1.6**. Anime mendukung **lib 14, 16, dan 17**.
 
 ## Masalah umum
 
-- **Sumber minta cek robot:** buka sumbernya lewat **Buka dalam WebView**, selesaikan cek, lalu muat ulang.
-- **Ekstensi tidak muncul atau tidak bisa dimuat:** pastikan versinya lib 1.6 dan cek filter bahasa.
-- **Cadangan:** Lainnya > Pengaturan > Data dan penyimpanan > Buat cadangan.
+- **Sumber minta cek robot:** buka lewat **Buka dalam WebView**, selesaikan, lalu muat ulang.
+- **Video gagal dimuat:** coba server atau kualitas lain, atau perbarui ekstensinya.
+- **Laporkan bug** lewat [Issues](https://github.com/kingbit11/Lembar-Plus/issues), sertakan versi aplikasi dan langkahnya.
 
 ## Kredit dan lisensi
 
