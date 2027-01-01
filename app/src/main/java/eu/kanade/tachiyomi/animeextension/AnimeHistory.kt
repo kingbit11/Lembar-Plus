@@ -64,6 +64,11 @@ data class PlayQueue(
     val progressKey get() = anime.episodeKey(episode)
     val historyEntry get() = HistoryEntry(anime, episode.name, System.currentTimeMillis())
 
+    fun previousIndex(): Int? {
+        val number = episode.episode_number
+        return (index - 1 downTo 0).firstOrNull { number < 0 || episodes[it].episode_number < number }
+    }
+
     fun nextIndex(): Int? {
         val number = episode.episode_number
         // Lewati versi lain (sub/dub) dari nomor episode yang sama

@@ -2,6 +2,12 @@ package eu.kanade.tachiyomi.animeextension
 
 import mihon.app.di.appGraph
 import android.content.Context
+import eu.kanade.tachiyomi.animesource.model.TimeStamp
+import android.widget.LinearLayout
+import android.util.Rational
+import android.content.res.Configuration
+import android.app.PictureInPictureParams
+import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
@@ -98,7 +104,7 @@ private fun SEpisode.toSaved() = SavedEpisode(url, name, episode_number, date_up
 
 /** Cukup untuk menyusun ulang pemutar; link videonya dicari lagi karena bisa kedaluwarsa. */
 @Serializable
-private class PlayerState(val anime: SavedAnime, val episodes: List<SavedEpisode>, val label: String)
+private class PlayerState(val anime: SavedAnime, val episodes: List<SavedEpisode>, val label: String, val index: Int = 0)
 
 private fun subtitleMime(url: String) = when (url.substringBefore('?').substringAfterLast('.').lowercase()) {
     "srt" -> MimeTypes.APPLICATION_SUBRIP
@@ -113,7 +119,8 @@ class AnimePlayerActivity :
     private var player: ExoPlayer? = null
     private var http: OkHttpDataSource.Factory? = null
     private var queue: PlayQueue? = null
-    private var nextButton: Button? = null
+    private var playerView: PlayerView? = null
+    private var timestamps = emptyList<TimeStamp>()
     private var label = ""
     private var switching = false
 
@@ -142,7 +149,7 @@ class AnimePlayerActivity :
             val source = AnimeExtensionLoader.load(this)
                 .flatMap { it.sources }
                 .firstOrNull { it.id == state.anime.sourceId }
-            val restored = PlayQueue(source, state.anime, state.episodes.map { it.toSEpisode() }, 0)
+            val restored = PlayQueue(source, state.anime, state.episodes.map { it.toSEpisode() }, state.index)
             queue = restored
             label = state.label
             val local = AnimeDownloads.localVideo(this, restored.progressKey)
@@ -179,19 +186,29 @@ class AnimePlayerActivity :
             .build()
         player = exo
 
-        val button = Button(this)
-        button.text = "Episode berikutnya"
-        button.visibility = View.GONE
-        button.setOnClickListener { playNext() }
-        nextButton = button
+        val bar = LinearLayout(this)
+        bar.visibility = View.GONE
+        fun button(text: String, action: () -> Unit) = Button(this).also {
+            it.text = text
+            it.setOnClickListener { action() }
+            bar.addView(it)
+        }
+        val previous = button("Sebelumnya") { queue?.previousIndex()?.let { load(it) } }
+        button("Lewati intro") { skipIntro() }
+        button("Server") { chooseServer() }
+        val next = button("Berikutnya") { queue?.nextIndex()?.let { load(it) } }
 
         val view = PlayerView(this)
         view.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
-                button.visibility = if (queue?.nextIndex() == null) View.GONE else visibility
+                bar.visibility = visibility
+                previous.visibility = if (queue?.previousIndex() == null) View.GONE else View.VISIBLE
+                next.visibility = if (queue?.nextIndex() == null) View.GONE else View.VISIBLE
             },
         )
         view.player = exo
+        playerView = view
+        running = this
         view.keepScreenOn = true
         view.setShowSubtitleButton(true)
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
@@ -204,7 +221,7 @@ class AnimePlayerActivity :
         corner.setMargins(0, 48, 48, 0)
         val root = FrameLayout(this)
         root.addView(view)
-        root.addView(button, corner)
+        root.addView(bar, corner)
         setContentView(root)
         WindowCompat.getInsetsController(window, root).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -214,12 +231,12 @@ class AnimePlayerActivity :
         exo.addListener(
             object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    toast("Gagal memutar: ${error.errorCodeName}")
                     forgetCurrent()
+                    queue?.let { showError(error.errorCodeName, it.index) }
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) playNext()
+                    if (playbackState == Player.STATE_ENDED) countdown()
                 }
             },
         )
@@ -235,10 +252,11 @@ class AnimePlayerActivity :
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
-    private fun play(video: Video, videoLabel: String, autoPlay: Boolean) {
+    private fun play(video: Video, videoLabel: String, autoPlay: Boolean, start: Long? = null) {
         val exo = player ?: return
         val current = queue ?: return
         label = videoLabel
+        timestamps = video.timestamps
         val headers = video.headers ?: (current.source as? AnimeHttpSource)?.headers
         http?.setDefaultRequestProperties(headers?.toMap().orEmpty())
 
@@ -256,7 +274,7 @@ class AnimePlayerActivity :
         if (url.contains(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         if (url.contains(".mpd")) item.setMimeType(MimeTypes.APPLICATION_MPD)
 
-        exo.setMediaItem(item.build(), WatchProgress.read(this, current.progressKey).coerceAtLeast(0L))
+        exo.setMediaItem(item.build(), start ?: WatchProgress.read(this, current.progressKey).coerceAtLeast(0L))
         exo.prepare()
         exo.playWhenReady = autoPlay
         WatchHistory.add(this, current.historyEntry)
@@ -270,45 +288,120 @@ class AnimePlayerActivity :
         lifecycleScope.launch { forgetVideos(source, episode) }
     }
 
-    private fun playNext() {
+    private fun dialog() = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+
+    private fun load(index: Int, option: VideoOption? = null) {
         val current = queue ?: return
-        val index = current.nextIndex() ?: return
         if (switching) return
         switching = true
+        // Episode yang sama (coba lagi atau ganti server) dilanjutkan dari posisi sekarang
+        val start = if (index == current.index) player?.currentPosition else null
         lifecycleScope.launch {
             try {
                 val episode = current.episodes[index]
                 val key = current.anime.episodeKey(episode)
-                val local = AnimeDownloads.localVideo(this@AnimePlayerActivity, key)
+                val local = if (option == null) AnimeDownloads.localVideo(this@AnimePlayerActivity, key) else null
                 // Label server tetap dipakai setelah memutar file, untuk episode daring berikutnya
-                val (video, videoLabel) = if (local != null) local to label else stream(current.source, episode)
+                val (video, videoLabel) = if (local != null) local to label else stream(current.source, episode, option)
                 saveProgress()
                 current.index = index
-                nextButton?.visibility = View.GONE
-                play(video, videoLabel, lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                play(video, videoLabel, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED), start)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                toast("Gagal: ${e.message ?: e.javaClass.simpleName}")
                 forgetCurrent(index)
+                showError(e.message ?: e.javaClass.simpleName, index)
             }
             switching = false
         }
     }
 
-    private suspend fun stream(source: AnimeSource?, episode: SEpisode): Pair<Video, String> {
+    private suspend fun stream(source: AnimeSource?, episode: SEpisode, option: VideoOption? = null): Pair<Video, String> {
         check(!appGraph.basePreferences.downloadedOnly.get()) {
             "Mode hanya unduhan aktif dan episode ini belum diunduh"
         }
         checkNotNull(source) { "Ekstensi tidak terpasang" }
-        toast("Memuat episode…")
-        val options = loadVideos(source, episode)
-        val option = options.firstOrNull { it.label == label }
-            ?: options.firstOrNull()
+        toast("Memuat video…")
+        val chosen = option
+            ?: loadVideos(source, episode).let { list -> list.firstOrNull { it.label == label } ?: list.firstOrNull() }
             ?: error("Tidak ada video")
-        val video = resolveVideo(source, option.video)
+        val video = resolveVideo(source, chosen.video)
         check(!video.usesHttpServer()) { "Video ini butuh server lokal, belum didukung" }
-        return video to option.label
+        return video to chosen.label
+    }
+
+    private fun showError(reason: String, index: Int) {
+        dialog().setTitle("Gagal memutar")
+            .setMessage(reason)
+            .setPositiveButton("Coba lagi") { _, _ -> load(index) }
+            .setNeutralButton("Ganti server") { _, _ -> chooseServer() }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun chooseServer() {
+        val current = queue ?: return
+        val source = current.source ?: return toast("Ekstensi tidak terpasang")
+        if (appGraph.basePreferences.downloadedOnly.get()) return toast("Mode hanya unduhan aktif")
+        val index = current.index
+        toast("Mencari server…")
+        lifecycleScope.launch {
+            try {
+                val options = loadVideos(source, current.episode)
+                check(options.isNotEmpty()) { "Tidak ada video" }
+                if (index != current.index) return@launch
+                val names = options.map { it.label.ifBlank { "Video" } }.toTypedArray()
+                dialog().setTitle("Server / kualitas")
+                    .setItems(names) { _, choice -> load(index, options[choice]) }
+                    .show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                toast("Gagal: ${e.message}")
+            }
+        }
+    }
+
+    // Pakai waktu intro dari ekstensi kalau ada, selain itu maju 85 detik
+    private fun skipIntro() {
+        val exo = player ?: return
+        val now = exo.currentPosition
+        val end = timestamps.firstOrNull { now >= it.start * 1000 && now < it.end * 1000 }?.end
+        exo.seekTo(end?.let { (it * 1000).toLong() } ?: (now + 85_000))
+    }
+
+    private fun countdown() {
+        saveProgress()
+        val next = queue?.nextIndex() ?: return
+        if (isInPictureInPictureMode) return load(next)
+        val box = dialog().setTitle("Episode berikutnya")
+            .setMessage("Diputar dalam 5 detik")
+            .setPositiveButton("Putar sekarang") { _, _ -> load(next) }
+            .setNegativeButton("Batal", null)
+            .show()
+        val timer = lifecycleScope.launch {
+            for (left in 5 downTo 1) {
+                box.setMessage("Diputar dalam $left detik")
+                delay(1000)
+            }
+            box.dismiss()
+            load(next)
+        }
+        box.setOnDismissListener { timer.cancel() }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (player?.isPlaying != true) return
+        runCatching {
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) playerView?.hideController()
+        playerView?.useController = !isInPictureInPictureMode
     }
 
     private fun saveProgress() {
@@ -321,27 +414,37 @@ class AnimePlayerActivity :
         super.onSaveInstanceState(outState)
         val current = queue ?: return
         // Hanya episode ini dan lanjutannya, karena ukuran Bundle terbatas
-        val episodes = current.episodes.drop(current.index).take(100).map { it.toSaved() }
-        outState.putString(STATE_KEY, Json.encodeToString(PlayerState(current.anime, episodes, label)))
+        val episodes = current.episodes.drop((current.index - 20).coerceAtLeast(0)).take(100).map { it.toSaved() }
+        outState.putString(STATE_KEY, Json.encodeToString(PlayerState(current.anime, episodes, label, current.index.coerceAtMost(20))))
     }
 
     override fun onPause() {
         saveProgress()
-        player?.pause()
         super.onPause()
+    }
+
+    // Jeda di onStop, bukan onPause, agar tetap berjalan di Picture-in-Picture
+    override fun onStop() {
+        saveProgress()
+        player?.pause()
+        super.onStop()
     }
 
     override fun onDestroy() {
         player?.release()
         player = null
+        if (running === this) running = null
         super.onDestroy()
     }
 
     companion object {
         private var request: PlayerRequest? = null
+        private var running: AnimePlayerActivity? = null
 
         fun start(context: Context, queue: PlayQueue, video: Video, label: String) {
             check(!video.usesHttpServer()) { "Video ini butuh server lokal, belum didukung" }
+            // Tutup pemutar lama (misalnya yang masih di Picture-in-Picture)
+            running?.finish()
             request = PlayerRequest(queue.copy(), video, label)
             context.startActivity(Intent(context, AnimePlayerActivity::class.java))
         }

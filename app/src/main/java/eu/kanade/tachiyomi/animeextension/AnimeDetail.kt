@@ -261,6 +261,18 @@ fun AnimeDetail(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
+                if (!current.offline && current.episodes.isNotEmpty()) {
+                    item {
+                        TextButton(
+                            onClick = {
+                                order.map { it to entry.episodeKey(it) }
+                                    .filter { (_, key) -> key !in downloads && WatchProgress.read(context, key) >= 0 }
+                                    .take(10)
+                                    .forEach { AnimeDownloads.queue(context, source, entry, it.first) }
+                            },
+                        ) { Text("Unduh 10 episode berikutnya") }
+                    }
+                }
                 items(current.seasons) { season ->
                     ListItem(
                         headlineContent = { Text(season.title) },

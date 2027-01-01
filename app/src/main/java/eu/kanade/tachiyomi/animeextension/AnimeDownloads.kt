@@ -2,6 +2,12 @@ package eu.kanade.tachiyomi.animeextension
 
 import android.app.DownloadManager
 import android.content.Context
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
+import java.io.File
+import mihon.app.di.appGraph
+import eu.kanade.tachiyomi.animesource.model.Track
+import android.net.Uri
 import android.os.Environment
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -43,6 +49,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
+data class OfflineSubtitle(val id: Long, val file: String, val lang: String)
+
+@Serializable
 data class DownloadItem(
     val id: Long,
     val key: String,
@@ -51,6 +60,7 @@ data class DownloadItem(
     val anime: SavedAnime? = null,
     val episodeName: String = "",
     val episodeNumber: Float = -1f,
+    val subtitles: List<OfflineSubtitle> = emptyList(),
 )
 
 /** Unduhan versi sebelumnya hanya menyimpan kunci dan judul, jadi animenya dicari dari [known]. */
@@ -68,6 +78,9 @@ object AnimeDownloads {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val jobs = mutableMapOf<String, Job>()
 
+    // Paling banyak dua pencarian video sekaligus, agar server tidak dibanjiri saat unduh banyak
+    private val gate = Semaphore(2)
+
     /** Unduhan yang videonya masih dicari: kunci ke judul. */
     var pending by mutableStateOf(emptyMap<String, String>())
         private set
@@ -82,7 +95,7 @@ object AnimeDownloads {
         pending = pending + (key to title)
         jobs[key] = scope.launch {
             try {
-                val video = fastVideo(source, episode) { it.isDirectFile() }?.first
+                val video = gate.withPermit { fastVideo(source, episode) { it.isDirectFile() } }?.first
                     ?: error("hanya ada video streaming (HLS/DASH), belum bisa diunduh")
                 enqueue(app, source, video, item)
             } catch (e: CancellationException) {
@@ -119,18 +132,34 @@ object AnimeDownloads {
     private fun enqueue(context: Context, source: AnimeSource, video: Video, item: DownloadItem) {
         val url = video.videoUrl
         require(video.isDirectFile()) { "Video streaming (HLS/DASH) belum bisa diunduh, pilih pilihan lain" }
-        val request = DownloadManager.Request(url.toUri())
-            .setTitle(item.title)
-            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalFilesDir(
-                context,
-                Environment.DIRECTORY_MOVIES,
-                "anime_${System.currentTimeMillis()}.mp4",
-            )
         val headers = video.headers ?: (source as? AnimeHttpSource)?.headers
-        headers?.forEach { request.addRequestHeader(it.first, it.second) }
+        val wifiOnly = context.appGraph.downloadPreferences.downloadOnlyOverWifi.get()
+        val stamp = System.currentTimeMillis()
+
+        fun start(address: String, title: String, file: String): Long {
+            val request = DownloadManager.Request(address.toUri())
+                .setTitle(title)
+                .setAllowedOverMetered(!wifiOnly)
+                .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_MOVIES, file)
+            headers?.forEach { request.addRequestHeader(it.first, it.second) }
+            if (file.endsWith(".mp4")) {
+                request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            }
+            return manager(context).enqueue(request)
+        }
+
         delete(context, item.key)
-        write(context, read(context) + item.copy(id = manager(context).enqueue(request)))
+        val id = start(url, item.title, "anime_$stamp.mp4")
+        // Subtitle yang gagal tidak membatalkan unduhan videonya
+        val subtitles = video.subtitleTracks.mapIndexedNotNull { index, track ->
+            runCatching {
+                val extension = track.url.substringBefore('?').substringAfterLast('.').lowercase()
+                    .takeIf { it in listOf("srt", "ass", "ssa", "vtt") } ?: "vtt"
+                val file = "anime_${stamp}_$index.$extension"
+                OfflineSubtitle(start(track.url, "${item.title} (${track.lang})", file), file, track.lang)
+            }.getOrNull()
+        }
+        write(context, read(context) + item.copy(id = id, subtitles = subtitles))
     }
 
     /** Membatalkan unduhan sekaligus menghapus filenya. */
@@ -142,7 +171,7 @@ object AnimeDownloads {
 
     private fun delete(context: Context, key: String) {
         val item = find(context, key) ?: return
-        manager(context).remove(item.id)
+        manager(context).remove(item.id, *item.subtitles.map { it.id }.toLongArray())
         write(context, read(context) - item)
     }
 
@@ -171,9 +200,16 @@ object AnimeDownloads {
 
     /** Video hasil unduhan; null kalau unduhannya belum selesai. */
     fun localVideo(context: Context, key: String): Video? =
-        find(context, key)
-            ?.let { manager(context).getUriForDownloadedFile(it.id) }
-            ?.let { Video(videoUrl = it.toString(), videoTitle = "Unduhan") }
+        find(context, key)?.let { item ->
+            val uri = manager(context).getUriForDownloadedFile(item.id) ?: return@let null
+            val folder = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES)
+            val subtitles = item.subtitles.mapNotNull { subtitle ->
+                File(folder, subtitle.file)
+                    .takeIf { it.length() > 0 }
+                    ?.let { Track(Uri.fromFile(it).toString(), subtitle.lang) }
+            }
+            Video(videoUrl = uri.toString(), videoTitle = "Unduhan", subtitleTracks = subtitles)
+        }
 
     /** Episode yang sudah selesai diunduh, terbaru di atas seperti daftar dari sumber. */
     fun episodes(context: Context, anime: SavedAnime): List<SEpisode> {

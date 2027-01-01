@@ -261,6 +261,7 @@
 
     <activity
             android:name=".animeextension.AnimePlayerActivity"
+            android:supportsPictureInPicture="true"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:screenOrientation="sensorLandscape"
