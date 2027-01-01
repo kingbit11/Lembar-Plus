@@ -37,6 +37,7 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -161,6 +162,14 @@ class AnimePlayerActivity :
             },
         )
         play(current.video, current.label, autoPlay = true)
+
+        // Disimpan berkala juga, supaya posisi tidak hilang kalau aplikasi crash saat memutar
+        lifecycleScope.launch {
+            while (true) {
+                delay(5_000)
+                if (exo.isPlaying) saveProgress()
+            }
+        }
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
