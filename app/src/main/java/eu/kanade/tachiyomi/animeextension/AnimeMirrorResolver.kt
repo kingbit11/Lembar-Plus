@@ -88,7 +88,6 @@ internal class MirrorResolver(private val source: AnimeHttpSource) {
 
     private class Server(val label: String, val quality: Int?, val embed: suspend () -> String)
 
-    /** false kalau di halaman episodenya tidak ada server sama sekali. */
     suspend fun load(episode: SEpisode, emit: suspend (List<VideoOption>) -> Unit): Boolean {
         val (pageUrl, html) = try {
             val raw = source.getEpisodeUrl(episode)
@@ -107,26 +106,29 @@ internal class MirrorResolver(private val source: AnimeHttpSource) {
             Mirror(link.text().trim(), QUALITY.find(list)?.groupValues?.get(1)?.toInt(), link.attr("data-content"))
         }
         val others = findServers(page, html, pageUrl)
-        if (mirrors.isEmpty() && others.isEmpty()) return false
 
         val failures = Collections.synchronizedList(mutableListOf<String>())
         val found = mutableListOf<VideoOption>()
         val lock = Mutex()
 
+        suspend fun publish(label: String, quality: Int?, media: Media) {
+            val video = Video(
+                videoUrl = media.url,
+                videoTitle = label,
+                resolution = quality,
+                headers = media.headers,
+                initialized = true,
+            )
+            lock.withLock {
+                found.add(VideoOption(label, video))
+                emit(found.sortedByDescending { it.video.resolution ?: 0 })
+            }
+        }
+
         suspend fun attempt(label: String, quality: Int?, embed: suspend () -> String) {
             try {
                 val media = openPlayer(embed(), pageUrl) ?: error("alamat video tidak ada di halaman player")
-                val video = Video(
-                    videoUrl = media.url,
-                    videoTitle = label,
-                    resolution = quality,
-                    headers = media.headers,
-                    initialized = true,
-                )
-                lock.withLock {
-                    found.add(VideoOption(label, video))
-                    emit(found.sortedByDescending { it.video.resolution ?: 0 })
-                }
+                publish(label, quality, media)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -165,8 +167,46 @@ internal class MirrorResolver(private val source: AnimeHttpSource) {
             }
         }
 
+        if (found.isEmpty()) {
+            try {
+                browse(pageUrl)?.let { publish("Otomatis", null, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                failures.add("browser: ${e.message}")
+            }
+        }
+
         check(found.isNotEmpty()) { "Server tidak memberi alamat video. " + failures.joinToString("; ").take(600) }
         return true
+    }
+
+    /** Cadangan terakhir untuk situs yang isinya dibuat JavaScript atau playernya diacak. */
+    private suspend fun browse(page: HttpUrl): Media? {
+        val queue = ArrayDeque(listOf(page.toString() to source.baseUrl + "/"))
+        val seen = mutableSetOf<String>()
+        while (queue.isNotEmpty() && seen.size < 3) {
+            val (url, referer) = queue.removeFirst()
+            if (!seen.add(url)) continue
+            val scan = scanPage(url, referer, source.headers["User-Agent"])
+            for ((address, from) in scan.media.sortedByDescending { ".m3u8" in it.first }) {
+                probe(address, from ?: url)?.let { return it }
+            }
+            // Server yang baru muncul setelah JavaScript jalan
+            val current = url.toHttpUrl()
+            for (server in findServers(Jsoup.parse(scan.html, url), scan.html, current)) {
+                try {
+                    val embed = current.resolve(server.embed()) ?: continue
+                    extract(embed, url, 0)?.let { return it }
+                    queue.add(embed.toString() to url)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    continue
+                }
+            }
+        }
+        return null
     }
 
     private fun label(mirror: Mirror) = mirror.quality?.let { "${it}p - " }.orEmpty() + mirror.name
