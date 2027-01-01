@@ -39,6 +39,9 @@ import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -70,6 +73,33 @@ object WatchProgress {
 
 private class PlayerRequest(val queue: PlayQueue, val video: Video, val label: String)
 
+private const val STATE_KEY = "anime_player"
+
+@Serializable
+private class SavedEpisode(
+    val url: String,
+    val name: String,
+    val number: Float,
+    val date: Long,
+    val scanlator: String?,
+    val memo: JsonObject,
+) {
+    fun toSEpisode() = SEpisode.create().also {
+        it.url = url
+        it.name = name
+        it.episode_number = number
+        it.date_upload = date
+        it.scanlator = scanlator
+        it.memo = memo
+    }
+}
+
+private fun SEpisode.toSaved() = SavedEpisode(url, name, episode_number, date_upload, scanlator, memo)
+
+/** Cukup untuk menyusun ulang pemutar; link videonya dicari lagi karena bisa kedaluwarsa. */
+@Serializable
+private class PlayerState(val anime: SavedAnime, val episodes: List<SavedEpisode>, val label: String)
+
 private fun subtitleMime(url: String) = when (url.substringBefore('?').substringAfterLast('.').lowercase()) {
     "srt" -> MimeTypes.APPLICATION_SUBRIP
     "ass", "ssa" -> MimeTypes.TEXT_SSA
@@ -94,11 +124,43 @@ class AnimePlayerActivity :
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val current = request ?: return finish()
-        queue = current.queue
+        // Saat dibuat ulang, request tidak cocok lagi dengan episode terakhir atau hilang bersama prosesnya
+        val current = request?.takeIf { savedInstanceState == null }
+        if (current != null) {
+            queue = current.queue
+            showPlayer(current.queue.source)
+            play(current.video, current.label, autoPlay = true)
+            return
+        }
+        val saved = savedInstanceState?.getString(STATE_KEY) ?: return finish()
+        lifecycleScope.launch { resume(saved) }
+    }
 
+    private suspend fun resume(saved: String) {
+        try {
+            val state = Json.decodeFromString<PlayerState>(saved)
+            val source = AnimeExtensionLoader.load(this)
+                .flatMap { it.sources }
+                .firstOrNull { it.id == state.anime.sourceId }
+            val restored = PlayQueue(source, state.anime, state.episodes.map { it.toSEpisode() }, 0)
+            queue = restored
+            label = state.label
+            val local = AnimeDownloads.localVideo(this, restored.progressKey)
+            val (video, videoLabel) = if (local != null) local to state.label else stream(source, restored.episode)
+            showPlayer(source)
+            // Mulai dalam keadaan jeda, supaya tidak tiba-tiba bersuara saat aplikasi dibuka lagi
+            play(video, videoLabel, autoPlay = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            toast("Gagal: ${e.message ?: e.javaClass.simpleName}")
+            finish()
+        }
+    }
+
+    private fun showPlayer(source: AnimeSource?) {
         // Tanpa batas waktu total, agar video panjang tidak terputus
-        val client = ((current.queue.source as? AnimeHttpSource)?.client ?: OkHttpClient()).newBuilder()
+        val client = ((source as? AnimeHttpSource)?.client ?: OkHttpClient()).newBuilder()
             .callTimeout(0, TimeUnit.SECONDS)
             .build()
         val factory = OkHttpDataSource.Factory(client)
@@ -161,7 +223,6 @@ class AnimePlayerActivity :
                 }
             },
         )
-        play(current.video, current.label, autoPlay = true)
 
         // Disimpan berkala juga, supaya posisi tidak hilang kalau aplikasi crash saat memutar
         lifecycleScope.launch {
@@ -240,7 +301,7 @@ class AnimePlayerActivity :
             "Mode hanya unduhan aktif dan episode ini belum diunduh"
         }
         checkNotNull(source) { "Ekstensi tidak terpasang" }
-        toast("Memuat episode berikutnya…")
+        toast("Memuat episode…")
         val options = loadVideos(source, episode)
         val option = options.firstOrNull { it.label == label }
             ?: options.firstOrNull()
@@ -254,6 +315,14 @@ class AnimePlayerActivity :
         val exo = player ?: return
         val current = queue ?: return
         WatchProgress.save(this, current.progressKey, exo.currentPosition, exo.duration)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val current = queue ?: return
+        // Hanya episode ini dan lanjutannya, karena ukuran Bundle terbatas
+        val episodes = current.episodes.drop(current.index).take(100).map { it.toSaved() }
+        outState.putString(STATE_KEY, Json.encodeToString(PlayerState(current.anime, episodes, label)))
     }
 
     override fun onPause() {
