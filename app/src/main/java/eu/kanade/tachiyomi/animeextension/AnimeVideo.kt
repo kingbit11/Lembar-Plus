@@ -106,6 +106,10 @@ private suspend fun extensionVideos(
     episode: SEpisode,
     emit: suspend (List<VideoOption>) -> Unit,
 ) {
+    if (source is CloudStreamSource) {
+        source.watchVideoList(episode).collect { videos -> emit(videos.map { VideoOption(it.videoTitle, it) }) }
+        return
+    }
     if (source !is AnimeHttpSource || !source.usesHosters()) {
         val videos = source.getVideoList(episode)
         val sorted = if (source is AnimeHttpSource) with(source) { videos.sortVideos() } else videos

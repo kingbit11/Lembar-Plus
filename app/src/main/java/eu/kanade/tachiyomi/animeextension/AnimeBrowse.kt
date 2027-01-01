@@ -152,7 +152,12 @@ private fun SourceRow(
 }
 
 @Composable
-private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit, onUpdate: (() -> Unit)? = null) {
+private fun ExtensionRow(
+    extension: AnimeExtension,
+    onTrust: () -> Unit,
+    onChanged: () -> Unit,
+    onUpdate: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val language = extension.sources.map { it.lang }.distinct().singleOrNull()
     val facts = listOfNotNull(
@@ -182,7 +187,7 @@ private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit, onUpdat
                 onClick = {
                     if (extension.pkgName.startsWith("cs:")) {
                         CloudStreamPlugins.remove(context, extension.pkgName.removePrefix("cs:"))
-                        Toast.makeText(context, "Dihapus. Buka ulang menu anime.", Toast.LENGTH_SHORT).show()
+                        onChanged()
                     } else {
                         val uri = "package:${extension.pkgName}".toUri()
                         context.startActivity(Intent(Intent.ACTION_DELETE, uri))
@@ -212,6 +217,17 @@ private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit, onUpdat
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            CloudStreamPlugins.errors[extension.pkgName.removePrefix("cs:")]
+                ?.takeIf { extension.pkgName.startsWith("cs:") }
+                ?.let {
+                    Text(
+                        text = "Gagal dimuat: $it",
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             if (!extension.isTrusted) {
                 Text(
                     text = stringResource(MR.strings.ext_untrusted),
@@ -288,6 +304,7 @@ fun AnimeBrowseTab(
     onStore: () -> Unit,
     onGlobalSearch: () -> Unit,
     onMigrate: (Long) -> Unit,
+    onChanged: () -> Unit,
 ) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("anime_browse", Context.MODE_PRIVATE) }
@@ -302,7 +319,7 @@ fun AnimeBrowseTab(
     LaunchedEffect(storeUrl) {
         if (storeUrl.isEmpty()) return@LaunchedEffect
         try {
-            store = fetchExtensions(context, storeUrl)
+            store = fetchStore(context, storeUrl)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -395,16 +412,17 @@ fun AnimeBrowseTab(
                         ExtensionRow(
                             extension = extension,
                             onTrust = { onTrust(extension) },
-                            onUpdate = { byPackage[extension.pkgName]?.let { install(context, it) } },
+                            onChanged = onChanged,
+                            onUpdate = { byPackage[extension.pkgName]?.let { install(context, it, onChanged) } },
                         )
                     }
                     if (installed.isNotEmpty()) item { GroupTitle("Terpasang") }
                     items(installed) { extension ->
-                        ExtensionRow(extension, onTrust = { onTrust(extension) })
+                        ExtensionRow(extension, onTrust = { onTrust(extension) }, onChanged = onChanged)
                     }
                     if (available.isNotEmpty()) item { GroupTitle("Tersedia") }
                     items(available) { extension ->
-                        StoreRow(extension) { install(context, extension) }
+                        StoreRow(extension) { install(context, extension, onChanged) }
                     }
                 }
             },

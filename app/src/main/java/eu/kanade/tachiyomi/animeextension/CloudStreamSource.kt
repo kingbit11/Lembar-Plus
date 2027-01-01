@@ -14,6 +14,7 @@ import com.lagradost.cloudstream3.ShowStatus
 import com.lagradost.cloudstream3.SubtitleFile
 import com.lagradost.cloudstream3.TvSeriesLoadResponse
 import com.lagradost.cloudstream3.USER_AGENT
+import com.lagradost.cloudstream3.utils.DrmExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLink
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -23,14 +24,28 @@ import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.lastOrNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Headers
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.OkHttpClient
 import java.util.concurrent.CopyOnWriteArrayList
+
+private const val LOAD_LINKS_TIMEOUT_MS = 120_000L
+private const val UPDATE_BATCH_MS = 1_000L
 
 /** Satu penyedia CloudStream yang tampil sebagai sumber anime biasa. */
 class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
@@ -42,6 +57,11 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
     // Supaya ID tidak bentrok dengan ekstensi Aniyomi yang namanya sama
     override val versionId = 1000
     override val supportsLatest: Boolean get() = api.hasMainPage && api.mainPage.size > 1
+
+    override val client: OkHttpClient get() = CloudStreamNetwork.mediaClient
+
+    // Sama dengan CloudStream; banyak server gambar menolak User-Agent lain
+    override fun headersBuilder(): Headers.Builder = Headers.Builder().add("User-Agent", USER_AGENT)
 
     override fun getAnimeUrl(anime: SAnime): String = anime.url
     override fun getEpisodeUrl(episode: SEpisode): String = episode.url
@@ -77,7 +97,19 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
     private fun SearchResponse.toAnime(): SAnime = SAnime.create().also {
         it.url = url
         it.title = name
-        it.thumbnail_url = posterUrl
+        it.thumbnail_url = poster(posterUrl, posterHeaders)
+    }
+
+    private fun poster(url: String?, headers: Map<String, String>?): String? {
+        if (url.isNullOrBlank()) return null
+        // Alamat tanpa domain akan dikira berkas di perangkat
+        val absolute = when {
+            url.startsWith("//") -> "https:$url"
+            url.startsWith("/") -> api.mainUrl.trimEnd('/') + url
+            else -> url
+        }
+        absolute.toHttpUrlOrNull()?.let { CloudStreamNetwork.rememberPoster(it.toString(), headers) }
+        return absolute
     }
 
     override suspend fun getAnimeEpisodeUpdate(
@@ -96,7 +128,7 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
     private fun LoadResponse.toDetails(old: SAnime): SAnime = SAnime.create().also {
         it.url = old.url
         it.title = name
-        it.thumbnail_url = posterUrl ?: old.thumbnail_url
+        it.thumbnail_url = poster(posterUrl, posterHeaders) ?: old.thumbnail_url
         it.description = plot
         it.genre = tags?.joinToString()
         it.status = when ((this as? EpisodeResponse)?.showStatus) {
@@ -122,7 +154,11 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
     private fun List<Episode>.toEpisodes(suffix: String): List<SEpisode> = mapIndexed { index, episode ->
         val number = episode.episode ?: (index + 1)
         val season = episode.season?.takeIf { it > 1 }?.let { "S$it " }.orEmpty()
-        val title = episode.name?.takeIf { it.isNotBlank() } ?: "Episode $number"
+        // Sebagian plugin memberi judul seri sebagai nama semua episode, tanpa nomornya
+        val numbered = Regex("(?i)\\b(episode|eps?)\\.?\\s*0*$number(?!\\d)")
+        val title = episode.name?.takeIf { it.isNotBlank() }
+            ?.let { if (numbered.containsMatchIn(it)) it else "Ep $number · $it" }
+            ?: "Episode $number"
         SEpisode.create().also {
             it.url = episode.data
             it.name = season + title + suffix
@@ -138,20 +174,57 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
     }
 
     @Deprecated("Use the hoster version instead")
-    override suspend fun getVideoList(episode: SEpisode): List<Video> = withContext(Dispatchers.IO) {
+    override suspend fun getVideoList(episode: SEpisode): List<Video> = watchVideoList(episode).lastOrNull().orEmpty()
+
+    /** Daftar video yang bertambah setiap kali plugin menemukan server baru. */
+    fun watchVideoList(episode: SEpisode): Flow<List<Video>> = channelFlow {
         val links = CopyOnWriteArrayList<ExtractorLink>()
         val subtitles = CopyOnWriteArrayList<SubtitleFile>()
-        try {
-            api.loadLinks(episode.url, false, { subtitles.add(it) }, { links.add(it) })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            // Sebagian server gagal itu biasa; pakai yang sudah terkumpul
-            if (links.isEmpty()) throw e
+        fun videos(): List<Video> {
+            val tracks = subtitles.map { Track(it.url, it.lang) }
+            return links
+                // Torrent, DRM, dan daftar potongan belum bisa diputar
+                .filter { it !is DrmExtractorLink && it.url.startsWith("http") }
+                .sortedByDescending { it.quality }
+                .map { it.toVideo(tracks) }
         }
-        val tracks = subtitles.map { Track(it.url, it.lang) }
-        links.sortedByDescending { it.quality }.map { it.toVideo(tracks) }
-    }
+
+        val updates = Channel<Unit>(Channel.CONFLATED)
+        // Dikumpulkan sebentar, supaya subtitle sempat masuk sebelum video pertama diputar
+        val sender = launch {
+            for (update in updates) {
+                delay(UPDATE_BATCH_MS)
+                send(videos())
+            }
+        }
+        val started = System.currentTimeMillis()
+        var failure: Throwable? = null
+        try {
+            withTimeoutOrNull(LOAD_LINKS_TIMEOUT_MS) {
+                api.loadLinks(episode.url, false, { subtitles.add(it) }) {
+                    links.add(it)
+                    updates.trySend(Unit)
+                }
+            }
+        } catch (e: Throwable) {
+            // Dilempar ulang hanya kalau pencariannya memang dibatalkan, bukan batas waktu plugin sendiri
+            ensureActive()
+            // Sebagian server gagal itu biasa; pakai yang sudah terkumpul
+            failure = e
+        }
+        sender.cancelAndJoin()
+
+        val found = videos()
+        if (found.isEmpty()) {
+            val reasons = listOfNotNull(failure?.let { it.message ?: it.javaClass.simpleName }) +
+                CloudStreamNetwork.failuresSince(started)
+            error(
+                "Plugin ${api.name} tidak menemukan video" +
+                    if (reasons.isEmpty()) "" else ". Gagal: ${reasons.joinToString("; ")}",
+            )
+        }
+        send(found)
+    }.flowOn(Dispatchers.IO)
 
     private fun ExtractorLink.toVideo(subtitles: List<Track>): Video {
         val requestHeaders = Headers.Builder()
@@ -164,6 +237,9 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
             else -> url
         }
         val resolution = quality.takeIf { it in 144..4320 && it != 400 }
+        val host = url.toHttpUrlOrNull()?.host
+        val interceptor = runCatching { api.getVideoInterceptor(this) }.getOrNull()
+        if (host != null && interceptor != null) CloudStreamNetwork.rememberVideoInterceptor(host, interceptor)
         return Video(
             videoUrl = address,
             videoTitle = if (resolution == null) name else "$name ${resolution}p",

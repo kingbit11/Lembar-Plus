@@ -52,6 +52,8 @@ internal class StoreExtension(
     val lang: String,
     val versionCode: Long,
     val versionName: String,
+    // Terisi untuk plugin CloudStream, yang dipasang di dalam aplikasi, bukan lewat APK
+    val plugin: CsPlugin? = null,
 )
 
 @Serializable
@@ -96,19 +98,46 @@ internal suspend fun fetchExtensions(context: Context, url: String): List<StoreE
         .sortedBy { it.name.removePrefix("Aniyomi: ").lowercase() }
 }
 
+/** Isi toko untuk tab Ekstensi, baik repo.json CloudStream maupun index.min.json. */
+internal suspend fun fetchStore(context: Context, url: String): List<StoreExtension> {
+    val plugins = if (url.endsWith("/index.min.json")) null else CloudStreamPlugins.fetchRepo(url)
+    if (plugins == null) return fetchExtensions(context, url)
+    val showNsfw = ContentWarning.NSFW in context.appGraph.sourcePreferences.enabledContentWarnings.get()
+    return plugins
+        .filter { showNsfw || !it.nsfw }
+        .map {
+            StoreExtension(
+                name = it.name,
+                pkgName = "cs:${it.internalName}",
+                apkUrl = it.url,
+                iconUrl = it.iconUrl,
+                lang = it.lang,
+                versionCode = it.version.toLong(),
+                versionName = it.version.toString(),
+                plugin = it,
+            )
+        }
+        .sortedBy { it.name.lowercase() }
+}
+
 /** Persen unduhan APK per paket (-1 kalau ukurannya tidak diketahui), dipakai semua tombol Pasang/Perbarui. */
 private val installing = mutableStateMapOf<String, Int>()
 
 // Tidak ikut umur layar, supaya pindah halaman tidak membatalkan pemasangan
 private val installScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-/** Mengunduh APK lalu menyerahkannya ke pemasang Android. */
-internal fun install(context: Context, extension: StoreExtension) {
+/** Mengunduh APK lalu menyerahkannya ke pemasang Android; plugin CloudStream langsung dipasang. */
+internal fun install(context: Context, extension: StoreExtension, onInstalled: () -> Unit = {}) {
     if (extension.pkgName in installing) return
     installing[extension.pkgName] = -1
     val app = context.applicationContext
     installScope.launch {
         try {
+            extension.plugin?.let {
+                CloudStreamPlugins.install(app, it)
+                onInstalled()
+                return@launch
+            }
             val file = downloadApk(app, extension)
             val uri = FileProvider.getUriForFile(app, "${app.packageName}.provider", file)
             app.startActivity(

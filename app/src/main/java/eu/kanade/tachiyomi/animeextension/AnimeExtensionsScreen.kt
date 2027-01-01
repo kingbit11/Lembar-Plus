@@ -340,6 +340,7 @@ fun AnimeExtensionsScreen() {
                     onStore = { browse.showStore = true },
                     onGlobalSearch = { browse.overlay = AnimePage.Search(AnimeSearchState()) },
                     onMigrate = { browse.overlay = AnimePage.MigrateList(it) },
+                    onChanged = { reload++ },
                 )
             }
             else -> Box(inner) {

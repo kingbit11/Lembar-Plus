@@ -21,6 +21,7 @@ import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
 
 data class CsPlugin(
@@ -32,11 +33,13 @@ data class CsPlugin(
     val lang: String,
     val description: String,
     val nsfw: Boolean,
+    val iconUrl: String,
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("name", name).put("internalName", internalName).put("url", url).put("version", version)
         .put("fileHash", hash).put("language", lang).put("description", description)
         .put("tvTypes", JSONArray(if (nsfw) listOf("NSFW") else emptyList<String>()))
+        .put("iconUrl", iconUrl)
 
     companion object {
         fun from(json: JSONObject) = CsPlugin(
@@ -48,6 +51,7 @@ data class CsPlugin(
             lang = json.optString("language"),
             description = json.optString("description"),
             nsfw = json.optJSONArray("tvTypes")?.toString()?.contains("\"NSFW\"") == true,
+            iconUrl = json.optString("iconUrl").replace("%size%", "96"),
         )
     }
 }
@@ -58,7 +62,7 @@ object CloudStreamPlugins {
     private class Loaded(val plugin: BasePlugin, val sources: List<CloudStreamSource>)
 
     private val loaded = mutableMapOf<String, Loaded>()
-    val errors = mutableMapOf<String, String>()
+    val errors = ConcurrentHashMap<String, String>()
 
     private val client get() = Injekt.get<NetworkHelper>().client
 
@@ -130,7 +134,7 @@ object CloudStreamPlugins {
         val plugins = installed(context).filterNot { hideNsfw && it.nsfw }
         if (plugins.isEmpty()) return emptyList()
         setContext(context.applicationContext)
-        app.baseClient = client
+        app.baseClient = CloudStreamNetwork.client
         return plugins.map { info ->
             val sources = try {
                 loadPlugin(context, file(context, info)).sources.also { errors.remove(info.internalName) }
