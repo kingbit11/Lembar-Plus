@@ -1,5 +1,10 @@
 package eu.kanade.tachiyomi.animeextension
 
+import android.content.Intent
+import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.saveable.rememberSaveable
+import java.io.File
+import kotlinx.serialization.json.Json
 import android.content.ActivityNotFoundException
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
@@ -128,6 +133,12 @@ fun AnimeDetail(
     val listed = detail?.episodes.orEmpty()
     val visible = if (downloadedOnly) listed.filter { entry.episodeKey(it) in finished } else listed
     val order = remember(visible) { watchOrder(visible) }
+    var oldestFirst by rememberSaveable { mutableStateOf(false) }
+    var hideWatched by rememberSaveable { mutableStateOf(false) }
+    val rows = (if (oldestFirst) order else visible)
+        .filter { !hideWatched || WatchProgress.read(context, entry.episodeKey(it)) >= 0 }
+    // Daftar episode terakhir, untuk dibuka tanpa internet
+    val saved = File(context.cacheDir, "anime_episodes_${source.id}_${anime.url.hashCode()}.json")
 
     LaunchedEffect(retry) {
         error = null
@@ -138,6 +149,9 @@ fun AnimeDetail(
                     Detail(update.anime, emptyList(), update.seasons)
                 } else {
                     val update = source.getAnimeEpisodeUpdate(anime, emptyList(), true, true)
+                    if (update.episodes.isNotEmpty()) {
+                        runCatching { saved.writeText(Json.encodeToString(update.episodes.map { it.toSaved() })) }
+                    }
                     Detail(update.anime, update.episodes, emptyList())
                 }
             }
@@ -146,8 +160,15 @@ fun AnimeDetail(
         } catch (e: Throwable) {
             error = e.readable()
             // Tanpa internet, episode yang sudah diunduh tetap bisa dibuka
-            val downloaded = AnimeDownloads.episodes(context, entry)
-            if (downloaded.isNotEmpty()) detail = Detail(anime, downloaded, emptyList(), offline = true)
+            val cached = if (source is MissingAnimeSource) {
+                emptyList()
+            } else {
+                runCatching {
+                    Json.decodeFromString<List<SavedEpisode>>(saved.readText()).map { it.toSEpisode() }
+                }.getOrDefault(emptyList())
+            }
+            val fallback = cached.ifEmpty { AnimeDownloads.episodes(context, entry) }
+            if (fallback.isNotEmpty()) detail = Detail(anime, fallback, emptyList(), offline = true)
         }
     }
 
@@ -254,7 +275,7 @@ fun AnimeDetail(
                     Text(
                         when {
                             current.seasons.isNotEmpty() -> "${current.seasons.size} musim"
-                            current.offline || downloadedOnly -> "${visible.size} episode diunduh"
+                            downloadedOnly -> "${visible.size} episode diunduh"
                             else -> "${visible.size} episode"
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -273,13 +294,36 @@ fun AnimeDetail(
                         ) { Text("Unduh 10 episode berikutnya") }
                     }
                 }
+                if (current.episodes.isNotEmpty()) {
+                    item {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilterChip(oldestFirst, { oldestFirst = !oldestFirst }, { Text("Terlama dulu") })
+                            FilterChip(hideWatched, { hideWatched = !hideWatched }, { Text("Belum ditonton") })
+                            (source as? AnimeHttpSource)?.let { http ->
+                                TextButton(
+                                    onClick = {
+                                        runCatching {
+                                            val send = Intent(Intent.ACTION_SEND)
+                                                .setType("text/plain")
+                                                .putExtra(Intent.EXTRA_TEXT, http.getAnimeUrl(anime))
+                                            context.startActivity(Intent.createChooser(send, anime.title))
+                                        }.onFailure { toast("Tidak bisa dibagikan") }
+                                    },
+                                ) { Text("Bagikan") }
+                            }
+                        }
+                    }
+                }
                 items(current.seasons) { season ->
                     ListItem(
                         headlineContent = { Text(season.title) },
                         modifier = Modifier.clickable { onOpenSeason(season) },
                     )
                 }
-                items(visible) { episode ->
+                items(rows) { episode ->
                     val key = entry.episodeKey(episode)
                     val position = WatchProgress.read(context, key)
                     val download = if (key in AnimeDownloads.pending) {
@@ -300,8 +344,8 @@ fun AnimeDetail(
                         downloadIndicatorEnabled = true,
                         downloadStateProvider = { download?.first ?: Download.State.NOT_DOWNLOADED },
                         downloadProgressProvider = { download?.second ?: 0 },
-                        chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
-                        chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                        chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.ToggleRead,
+                        chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.ToggleRead,
                         // Tekan lama untuk memilih server, kualitas, atau pemutar luar
                         onLongClick = {
                             if (!downloadedOnly && source !is MissingAnimeSource) playing = episode
@@ -314,7 +358,7 @@ fun AnimeDetail(
                                 AnimeDownloads.remove(context, key)
                             }
                         },
-                        onChapterSwipe = {},
+                        onChapterSwipe = { WatchProgress.mark(context, listOf(key), WatchProgress.read(context, key) >= 0) },
                     )
                 }
             }
@@ -411,6 +455,13 @@ private fun VideoDialog(source: AnimeSource, queue: PlayQueue, onDismiss: () -> 
         title = { Text(episode.name) },
         text = {
             Column {
+                TextButton(
+                    onClick = {
+                        val keys = queue.episodes.take(queue.index + 1).map { queue.anime.episodeKey(it) }
+                        WatchProgress.mark(context, keys, true)
+                        onDismiss()
+                    },
+                ) { Text("Tandai ditonton sampai sini") }
                 message?.let { Text(it) }
                 if (busy || (videos == null && message == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
                 LazyColumn(Modifier.heightIn(max = 320.dp)) {

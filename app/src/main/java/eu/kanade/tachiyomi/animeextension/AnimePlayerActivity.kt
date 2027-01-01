@@ -69,6 +69,13 @@ object WatchProgress {
         version++
     }
 
+    fun mark(context: Context, keys: List<String>, watched: Boolean) {
+        val editor = preferences(context).edit()
+        keys.forEach { if (watched) editor.putLong(it, -1L) else editor.remove(it) }
+        editor.apply()
+        version++
+    }
+
     fun read(context: Context, key: String): Long {
         version
         return preferences(context).getLong(key, 0L)
@@ -88,7 +95,7 @@ private class PlayerRequest(val queue: PlayQueue, val video: Video, val label: S
 private const val STATE_KEY = "anime_player"
 
 @Serializable
-private class SavedEpisode(
+internal class SavedEpisode(
     val url: String,
     val name: String,
     val number: Float,
@@ -106,7 +113,7 @@ private class SavedEpisode(
     }
 }
 
-private fun SEpisode.toSaved() = SavedEpisode(url, name, episode_number, date_upload, scanlator, memo)
+internal fun SEpisode.toSaved() = SavedEpisode(url, name, episode_number, date_upload, scanlator, memo)
 
 /** Cukup untuk menyusun ulang pemutar; link videonya dicari lagi karena bisa kedaluwarsa. */
 @Serializable

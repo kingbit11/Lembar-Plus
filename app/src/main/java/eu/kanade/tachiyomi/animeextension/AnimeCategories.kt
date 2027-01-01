@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension
 
+import androidx.compose.material3.AlertDialog
 import android.content.Context
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -61,6 +62,16 @@ object AnimeCategories {
         write(context, all(context) - name)
     }
 
+    fun rename(context: Context, old: String, new: String) {
+        val name = new.trim()
+        if (name.isEmpty() || name in all(context)) return
+        val editor = preferences(context).edit()
+        preferences(context).all.filter { it.key.startsWith("of|") && it.value == old }
+            .forEach { editor.putString(it.key, name) }
+        editor.apply()
+        write(context, all(context).map { if (it == old) name else it })
+    }
+
     fun assign(context: Context, anime: SavedAnime, name: String?) {
         preferences(context).edit().putString(key(anime), name).apply()
         version++
@@ -71,6 +82,9 @@ object AnimeCategories {
 fun AnimeCategoriesPage(contentPadding: PaddingValues) {
     val context = LocalContext.current
     var input by remember { mutableStateOf("") }
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    var newName by remember { mutableStateOf("") }
     LazyColumn(contentPadding = contentPadding) {
         item {
             Row(
@@ -98,9 +112,50 @@ fun AnimeCategoriesPage(contentPadding: PaddingValues) {
                 modifier = Modifier.fillMaxWidth(),
                 headlineContent = { Text(name) },
                 trailingContent = {
-                    TextButton(onClick = { AnimeCategories.delete(context, name) }) { Text("Hapus") }
+                    Row {
+                        TextButton(
+                            onClick = {
+                                newName = name
+                                renaming = name
+                            },
+                        ) { Text("Ubah") }
+                        TextButton(onClick = { deleting = name }) { Text("Hapus") }
+                    }
                 },
             )
         }
+    }
+
+    renaming?.let { old ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("Ubah nama kategori") },
+            text = { OutlinedTextField(value = newName, onValueChange = { newName = it }, singleLine = true) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        AnimeCategories.rename(context, old, newName)
+                        renaming = null
+                    },
+                ) { Text("Simpan") }
+            },
+            dismissButton = { TextButton(onClick = { renaming = null }) { Text("Batal") } },
+        )
+    }
+    deleting?.let { name ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Hapus kategori $name?") },
+            text = { Text("Animenya tetap ada di pustaka.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        AnimeCategories.delete(context, name)
+                        deleting = null
+                    },
+                ) { Text("Hapus") }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Batal") } },
+        )
     }
 }

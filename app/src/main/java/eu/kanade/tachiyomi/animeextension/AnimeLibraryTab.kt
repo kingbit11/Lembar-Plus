@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.animeextension
 
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,14 +45,17 @@ fun AnimeLibraryTab(
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<SavedAnime?>(null) }
     val categories = AnimeCategories.all(context)
+    var query by rememberSaveable { mutableStateOf("") }
+    var byTitle by rememberSaveable { mutableStateOf(false) }
     val downloads = AnimeDownloads.read(context)
     val statuses by rememberDownloadStatuses(downloads)
     // Unduhan gagal atau belum selesai tidak dihitung
     val finished = downloads.filter { statuses[it.id]?.first == Download.State.DOWNLOADED }
     val shown = library.entries.filter { anime ->
-        (category !in categories || AnimeCategories.of(context, anime) == category) &&
+        anime.title.contains(query.trim(), ignoreCase = true) &&
+            (category !in categories || AnimeCategories.of(context, anime) == category) &&
             (!downloadedOnly || finished.any { it.key.startsWith("${anime.sourceId}|${anime.url}|") })
-    }
+    }.let { list -> if (byTitle) list.sortedBy { it.title.lowercase() } else list }
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(110.dp),
@@ -61,6 +66,22 @@ fun AnimeLibraryTab(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             AnimeRecommendationBanner(extensions, onOpenRecommendation)
+        }
+        if (library.entries.isNotEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = { Text("Cari di pustaka") },
+                    singleLine = true,
+                    trailingIcon = {
+                        TextButton(onClick = { byTitle = !byTitle }) {
+                            Text(if (byTitle) "Urut: A–Z" else "Urut: bawaan")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
         if (categories.isNotEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
