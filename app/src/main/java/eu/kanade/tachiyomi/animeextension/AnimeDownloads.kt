@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +38,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -98,11 +100,15 @@ object AnimeDownloads {
 
     private fun manager(context: Context) = context.getSystemService(DownloadManager::class.java)
 
+    // Daftar hanya diurai ulang setelah berubah
+    private var decoded: Pair<Int, List<DownloadItem>>? = null
+
     fun read(context: Context): List<DownloadItem> {
-        version
+        val current = version
+        decoded?.takeIf { it.first == current }?.let { return it.second }
         return runCatching {
             Json.decodeFromString<List<DownloadItem>>(preferences(context).getString("items", null) ?: "[]")
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { decoded = current to it }
     }
 
     private fun write(context: Context, items: List<DownloadItem>) {
@@ -142,20 +148,28 @@ object AnimeDownloads {
         write(context, read(context) - item)
     }
 
-    fun status(context: Context, id: Long): Pair<Download.State, Int>? =
-        manager(context).query(DownloadManager.Query().setFilterById(id)).use { cursor ->
-            if (!cursor.moveToFirst()) return@use null
+    /** Status banyak unduhan dalam satu kueri; id yang sudah tidak dikenal Android tidak ikut. */
+    fun statuses(context: Context, ids: List<Long>): Map<Long, Pair<Download.State, Int>> {
+        if (ids.isEmpty()) return emptyMap()
+        val query = DownloadManager.Query().setFilterById(*ids.toLongArray())
+        return manager(context).query(query).use { cursor ->
             fun number(column: String) = cursor.getLong(cursor.getColumnIndexOrThrow(column))
-            val total = number(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
-            val done = number(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
-            val state = when (number(DownloadManager.COLUMN_STATUS).toInt()) {
-                DownloadManager.STATUS_SUCCESSFUL -> Download.State.DOWNLOADED
-                DownloadManager.STATUS_FAILED -> Download.State.ERROR
-                DownloadManager.STATUS_RUNNING -> Download.State.DOWNLOADING
-                else -> Download.State.QUEUE
+            buildMap {
+                while (cursor.moveToNext()) {
+                    val total = number(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                    val done = number(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                    val state = when (number(DownloadManager.COLUMN_STATUS).toInt()) {
+                        DownloadManager.STATUS_SUCCESSFUL -> Download.State.DOWNLOADED
+                        DownloadManager.STATUS_FAILED -> Download.State.ERROR
+                        DownloadManager.STATUS_RUNNING -> Download.State.DOWNLOADING
+                        else -> Download.State.QUEUE
+                    }
+                    val progress = if (total > 0) (done * 100 / total).toInt() else 0
+                    put(number(DownloadManager.COLUMN_ID), state to progress)
+                }
             }
-            state to if (total > 0) (done * 100 / total).toInt() else 0
         }
+    }
 
     /** Video hasil unduhan; null kalau unduhannya belum selesai. */
     fun localVideo(context: Context, key: String): Video? =
@@ -182,24 +196,30 @@ object AnimeDownloads {
     }
 }
 
-/** Berubah berkala supaya progres unduhan diperbarui. */
+/**
+ * Status per id unduhan, diperbarui di latar selama masih ada yang berjalan.
+ * Id yang belum terbaca tidak ada di peta; nilai null berarti Android sudah tidak mengenalnya.
+ */
 @Composable
-fun rememberDownloadTick(): Int {
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(Unit) {
-        while (true) {
+fun rememberDownloadStatuses(items: List<DownloadItem>): State<Map<Long, Pair<Download.State, Int>?>> {
+    val context = LocalContext.current.applicationContext
+    val statuses = remember { mutableStateOf(emptyMap<Long, Pair<Download.State, Int>?>()) }
+    LaunchedEffect(items) {
+        val ids = items.map { it.id }
+        do {
+            val found = withContext(Dispatchers.IO) { AnimeDownloads.statuses(context, ids) }
+            statuses.value = ids.associateWith { found[it] }
             delay(1500)
-            tick++
-        }
+        } while (found.values.any { it.first == Download.State.QUEUE || it.first == Download.State.DOWNLOADING })
     }
-    return tick
+    return statuses
 }
 
 @Composable
 fun AnimeQueue(contentPadding: PaddingValues, library: AnimeLibrary, sources: List<AnimeSource>) {
     val context = LocalContext.current
-    val tick = rememberDownloadTick()
     val downloads = AnimeDownloads.read(context)
+    val statuses by rememberDownloadStatuses(downloads)
     val pending = AnimeDownloads.pending.toList()
 
     fun watch(item: DownloadItem) {
@@ -229,13 +249,12 @@ fun AnimeQueue(contentPadding: PaddingValues, library: AnimeLibrary, sources: Li
             )
         }
         items(downloads) { item ->
-            tick
-            val status = AnimeDownloads.status(context, item.id)
+            val status = statuses[item.id]
             val text = when (status?.first) {
                 Download.State.DOWNLOADED -> "Selesai"
                 Download.State.ERROR -> "Gagal"
                 Download.State.DOWNLOADING -> "Mengunduh ${status?.second ?: 0}%"
-                null -> "File tidak ditemukan"
+                null -> if (item.id in statuses) "File tidak ditemukan" else "Memuat…"
                 else -> "Menunggu"
             }
             val finished = status?.first == Download.State.DOWNLOADED

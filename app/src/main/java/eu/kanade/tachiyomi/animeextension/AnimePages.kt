@@ -20,6 +20,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -55,6 +56,14 @@ class AnimeSearchState(initial: String = "", val from: SavedAnime? = null) {
     var submitted by mutableStateOf(initial)
     var results by mutableStateOf(emptyMap<Long, Result<List<SAnime>>>())
     var searched = ""
+    var attempt by mutableIntStateOf(0)
+        private set
+
+    /** Hasil yang berhasil dipertahankan; hanya sumber yang gagal dicari lagi. */
+    fun retryFailed() {
+        results = results.filterValues { it.isSuccess }
+        attempt++
+    }
 }
 
 @Composable
@@ -64,13 +73,13 @@ fun AnimeGlobalSearch(
     state: AnimeSearchState,
     onPick: (AnimeSource, SAnime) -> Unit,
 ) {
-    LaunchedEffect(state.submitted, sources.size) {
+    LaunchedEffect(state.submitted, sources.size, state.attempt) {
         val query = state.submitted
         if (query.isBlank() || (query == state.searched && state.results.size == sources.size)) return@LaunchedEffect
-        state.results = emptyMap()
+        if (query != state.searched) state.results = emptyMap()
         state.searched = query
         coroutineScope {
-            sources.forEach { source ->
+            sources.filterNot { it.id in state.results }.forEach { source ->
                 launch {
                     val result = try {
                         Result.success(
@@ -101,7 +110,12 @@ fun AnimeGlobalSearch(
                 label = { Text("Cari di semua sumber anime") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { state.submitted = state.text.trim() }),
+                keyboardActions = KeyboardActions(
+                    onSearch = {
+                        state.submitted = state.text.trim()
+                        state.retryFailed()
+                    },
+                ),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
         }
@@ -113,7 +127,10 @@ fun AnimeGlobalSearch(
                     val animes = result?.getOrNull()
                     when {
                         result == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                        animes == null -> Text("Gagal memuat", Modifier.padding(horizontal = 16.dp))
+                        animes == null -> TextButton(
+                            onClick = state::retryFailed,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                        ) { Text("Gagal memuat. Coba lagi") }
                         animes.isEmpty() -> Text("Tidak ada hasil", Modifier.padding(horizontal = 16.dp))
                         else -> LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
                             items(animes) { anime ->

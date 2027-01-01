@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.data.coil
 
+import android.content.Context
 import androidx.core.net.toUri
 import coil3.Extras
 import coil3.ImageLoader
@@ -12,6 +13,7 @@ import coil3.fetch.SourceFetchResult
 import coil3.getOrDefault
 import coil3.request.Options
 import com.hippo.unifile.UniFile
+import eu.kanade.tachiyomi.animeextension.AnimeExtensionLoader
 import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.Companion.USE_CUSTOM_COVER_KEY
 import eu.kanade.tachiyomi.network.await
@@ -19,6 +21,8 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import logcat.LogPriority
 import okhttp3.CacheControl
 import okhttp3.Call
+import okhttp3.Headers
+import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okio.FileSystem
@@ -51,7 +55,7 @@ class MangaCoverFetcher(
     private val coverFileLazy: Lazy<File?> = lazy { null },
     private val customCoverFileLazy: Lazy<File?> = lazy { null },
     private val diskCacheKeyLazy: Lazy<String>,
-    private val getSource: suspend () -> HttpSource?,
+    private val getSource: suspend () -> CoverSource?,
     private val callFactoryLazy: Lazy<Call.Factory>,
     private val imageLoader: ImageLoader,
 ) : Fetcher {
@@ -180,7 +184,7 @@ class MangaCoverFetcher(
         return response
     }
 
-    private fun newRequest(source: HttpSource?): Request {
+    private fun newRequest(source: CoverSource?): Request {
         val request = Request.Builder().apply {
             url(url!!)
 
@@ -312,7 +316,7 @@ class MangaCoverFetcher(
                 coverFileLazy = lazy { coverCache.getCoverFile(data.thumbnailUrl) },
                 customCoverFileLazy = lazy { coverCache.getCustomCoverFile(data.id) },
                 diskCacheKeyLazy = lazy { imageLoader.components.key(data, options)!! },
-                getSource = { sourceManager.get(data.source) as? HttpSource },
+                getSource = { coverSource(options.context, sourceManager, data.source) },
                 callFactoryLazy = callFactoryLazy,
                 imageLoader = imageLoader,
             )
@@ -333,7 +337,7 @@ class MangaCoverFetcher(
                 coverFileLazy = lazy { coverCache.getCoverFile(data.url) },
                 customCoverFileLazy = lazy { coverCache.getCustomCoverFile(data.mangaId) },
                 diskCacheKeyLazy = lazy { imageLoader.components.key(data, options)!! },
-                getSource = { sourceManager.get(data.sourceId) as? HttpSource },
+                getSource = { coverSource(options.context, sourceManager, data.sourceId) },
                 callFactoryLazy = callFactoryLazy,
                 imageLoader = imageLoader,
             )
@@ -351,7 +355,7 @@ class MangaCoverFetcher(
                 isLibraryManga = false,
                 options = options,
                 diskCacheKeyLazy = lazy { imageLoader.components.key(data, options)!! },
-                getSource = { sourceManager.get(data.sourceId) as? HttpSource },
+                getSource = { (sourceManager.get(data.sourceId) as? HttpSource)?.asCoverSource() },
                 callFactoryLazy = callFactoryLazy,
                 imageLoader = imageLoader,
             )
@@ -368,6 +372,18 @@ class MangaCoverFetcher(
 
         private val concurrentRequests = DeDupeConcurrentRequests<FetchResult>()
     }
+}
+
+/** Klien dan header untuk mengambil sampul, dari sumber komik maupun anime. */
+class CoverSource(val client: OkHttpClient, val headers: Headers)
+
+private fun HttpSource.asCoverSource() = CoverSource(client, headers)
+
+// Sumber anime tidak terdaftar di SourceManager
+private suspend fun coverSource(context: Context, sourceManager: SourceManager, sourceId: Long): CoverSource? {
+    val mangaSource = sourceManager.get(sourceId) as? HttpSource
+    return mangaSource?.asCoverSource()
+        ?: AnimeExtensionLoader.httpSource(context, sourceId)?.let { CoverSource(it.client, it.headers) }
 }
 
 data class ChapterThumbnailImage(val sourceId: Long, val url: String)

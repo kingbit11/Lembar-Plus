@@ -98,7 +98,6 @@ fun AnimeDetail(
     var playing by remember { mutableStateOf<SEpisode?>(null) }
     var opening by remember { mutableStateOf<SEpisode?>(null) }
     var failed by remember { mutableStateOf<Pair<SEpisode, String>?>(null) }
-    val tick = rememberDownloadTick()
     val context = LocalContext.current
     val entry = SavedAnime(
         sourceId = source.id,
@@ -108,6 +107,13 @@ fun AnimeDetail(
         seasons = anime.fetch_type == FetchType.Seasons,
         memo = anime.memo,
     )
+    val allDownloads = AnimeDownloads.read(context)
+    val downloads = remember(allDownloads) {
+        allDownloads.filter { it.key.startsWith("${source.id}|${anime.url}|") }.associateBy { it.key }
+    }
+    // Dibaca di dalam baris episode saja, agar perubahan progres tidak menggambar ulang seluruh layar
+    val statuses = rememberDownloadStatuses(downloads.values.toList())
+    val order = remember(detail) { watchOrder(detail?.episodes.orEmpty()) }
 
     LaunchedEffect(retry) {
         error = null
@@ -148,7 +154,6 @@ fun AnimeDetail(
         if (local == null) {
             opening = episode
         } else {
-            val order = watchOrder(detail?.episodes.orEmpty())
             val queue = PlayQueue(source, entry, order, order.indexOf(episode))
             AnimePlayerActivity.start(context, queue, local, local.videoTitle)
         }
@@ -246,11 +251,10 @@ fun AnimeDetail(
                 items(current.episodes) { episode ->
                     val key = entry.episodeKey(episode)
                     val position = WatchProgress.read(context, key)
-                    tick
                     val download = if (key in AnimeDownloads.pending) {
                         Download.State.QUEUE to 0
                     } else {
-                        AnimeDownloads.find(context, key)?.let { AnimeDownloads.status(context, it.id) }
+                        downloads[key]?.let { statuses.value[it.id] }
                     }
                     MangaChapterListItem(
                         title = episode.name,
@@ -288,7 +292,7 @@ fun AnimeDetail(
             navigateUp = onBack,
         )
         // Lanjutkan episode pertama yang belum selesai
-        val next = watchOrder(detail?.episodes.orEmpty())
+        val next = order
             .firstOrNull { WatchProgress.read(context, entry.episodeKey(it)) >= 0 }
         if (next != null) {
             ExtendedFloatingActionButton(
@@ -303,7 +307,6 @@ fun AnimeDetail(
     }
 
     opening?.let { episode ->
-        val order = watchOrder(detail?.episodes.orEmpty())
         LaunchedEffect(episode) {
             try {
                 val (video, label) = fastVideo(source, episode) { !it.usesHttpServer() }
@@ -343,7 +346,6 @@ fun AnimeDetail(
     }
 
     playing?.let { episode ->
-        val order = watchOrder(detail?.episodes.orEmpty())
         val queue = PlayQueue(source, entry, order, order.indexOf(episode))
         VideoDialog(source, queue, onDismiss = { playing = null })
     }
@@ -391,6 +393,8 @@ private fun VideoDialog(source: AnimeSource, queue: PlayQueue, onDismiss: () -> 
                                         if (external) {
                                             playExternal(context, source, video, title)
                                             WatchHistory.add(context, queue.historyEntry)
+                                            // Pemutar luar tidak melapor kalau gagal
+                                            forgetVideos(source, episode)
                                         } else {
                                             AnimePlayerActivity.start(context, queue, video, option.label)
                                             onDismiss()
@@ -401,6 +405,7 @@ private fun VideoDialog(source: AnimeSource, queue: PlayQueue, onDismiss: () -> 
                                         message = "Pasang pemutar video dulu, misalnya MX Player"
                                     } catch (e: Throwable) {
                                         message = "Gagal: ${e.readable()}"
+                                        forgetVideos(source, episode)
                                     }
                                     busy = false
                                 }

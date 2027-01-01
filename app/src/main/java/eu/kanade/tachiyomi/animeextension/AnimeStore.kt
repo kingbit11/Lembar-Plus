@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.OutlinedTextField
@@ -18,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -92,24 +94,46 @@ internal suspend fun fetchExtensions(context: Context, url: String): List<StoreE
         .sortedBy { it.name.removePrefix("Aniyomi: ").lowercase() }
 }
 
+/** Paket yang APK-nya sedang diunduh, dipakai bersama semua tombol Pasang/Perbarui. */
+private val installing = mutableStateListOf<String>()
+
 /** Mengunduh APK lalu menyerahkannya ke pemasang Android. */
 internal suspend fun install(context: Context, extension: StoreExtension) {
     require(extension.apkUrl.startsWith("https://")) { "Alamat APK harus https" }
-    val file = withContext(Dispatchers.IO) {
-        val directory = File(context.cacheDir, "anime_extensions").apply { mkdirs() }
-        // Nama tetap: nama paket dari toko tidak dipakai sebagai nama file
-        val target = File(directory, "extension.apk")
-        context.appGraph.networkHelper.client.newCall(GET(extension.apkUrl)).awaitSuccess().use { response ->
-            response.body.byteStream().use { input -> target.outputStream().use { input.copyTo(it) } }
+    if (extension.pkgName in installing) return
+    installing.add(extension.pkgName)
+    try {
+        val file = withContext(Dispatchers.IO) {
+            val directory = File(context.cacheDir, "anime_extensions").apply { mkdirs() }
+            // Nama paket dari toko tidak dipakai langsung sebagai nama file
+            val target = File(directory, "extension-${extension.pkgName.hashCode()}.apk")
+            // Lewat file sementara, agar pemasang yang masih terbuka tidak membaca APK setengah jadi
+            val partial = File(directory, "${target.name}.part")
+            context.appGraph.networkHelper.client.newCall(GET(extension.apkUrl)).awaitSuccess().use { response ->
+                response.body.byteStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
+            }
+            check(partial.renameTo(target)) { "APK tidak bisa disimpan" }
+            target
         }
-        target
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
+    } finally {
+        installing.remove(extension.pkgName)
     }
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-    context.startActivity(
-        Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-    )
+}
+
+/** Tombol Pasang/Perbarui yang berganti jadi lingkaran proses selama APK diunduh. */
+@Composable
+internal fun InstallButton(pkgName: String, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    if (pkgName in installing) {
+        CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(24.dp), strokeWidth = 2.dp)
+    } else {
+        TextButton(onClick = onClick, enabled = enabled) { Text(label) }
+    }
 }
 
 @Composable
@@ -123,7 +147,6 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
     var request by remember { mutableIntStateOf(0) }
     var extensions by remember { mutableStateOf(emptyList<StoreExtension>()) }
     var loading by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val installed = remember(refresh, extensions) {
         context.packageManager.getInstalledPackages(0)
@@ -173,7 +196,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
             )
         }
         message?.let { Text(it, Modifier.padding(16.dp)) }
-        if (loading || busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         val shown = extensions.filter {
             query.isBlank() || it.name.contains(query.trim(), true) || it.lang.equals(query.trim(), true)
         }
@@ -188,10 +211,11 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
                         AsyncImage(model = extension.iconUrl, contentDescription = null, modifier = Modifier.size(40.dp))
                     },
                     trailingContent = {
-                        TextButton(
-                            enabled = outdated && !busy,
+                        InstallButton(
+                            pkgName = extension.pkgName,
+                            label = if (version == null) "Pasang" else if (outdated) "Perbarui" else "Terpasang",
+                            enabled = outdated,
                             onClick = {
-                                busy = true
                                 message = null
                                 scope.launch {
                                     try {
@@ -201,12 +225,9 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
                                     } catch (e: Throwable) {
                                         message = "Gagal memasang: ${e.message ?: e.javaClass.simpleName}"
                                     }
-                                    busy = false
                                 }
                             },
-                        ) {
-                            Text(if (version == null) "Pasang" else if (outdated) "Perbarui" else "Terpasang")
-                        }
+                        )
                     },
                 )
             }

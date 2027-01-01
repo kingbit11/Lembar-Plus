@@ -7,9 +7,12 @@ import android.os.Build
 import androidx.core.content.pm.PackageInfoCompat
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.AnimeSourceFactory
+import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.extension.util.ExtensionLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import logcat.LogPriority
 import mihon.app.di.appGraph
@@ -44,7 +47,20 @@ object AnimeExtensionLoader {
         PackageManager.GET_SIGNATURES or
         (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else 0)
 
-    suspend fun load(context: Context): List<AnimeExtension> = withContext(Dispatchers.IO) {
+    private val lock = Mutex()
+
+    // null selama ekstensi belum pernah dimuat
+    private var httpSources: Map<Long, AnimeHttpSource>? = null
+
+    suspend fun load(context: Context): List<AnimeExtension> = lock.withLock { scan(context) }
+
+    /** Memuat ekstensi dulu kalau perlu, karena sampul bisa diminta sebelum layar anime siap. */
+    suspend fun httpSource(context: Context, id: Long): AnimeHttpSource? = lock.withLock {
+        if (httpSources == null) scan(context)
+        httpSources?.get(id)
+    }
+
+    private suspend fun scan(context: Context): List<AnimeExtension> = withContext(Dispatchers.IO) {
         val stores = context.appGraph.extensionStoreRepository.getAllAsFlow().first()
         val trustExtension = context.appGraph.trustExtension
         val preferences = context.appGraph.sourcePreferences
@@ -61,6 +77,8 @@ object AnimeExtensionLoader {
                 if (signatures.isEmpty()) return@mapNotNull null
                 loadOne(context, pkg, signatures.last(), trustExtension.isTrusted(pkg, signatures, stores), hideNsfw)
             }
+    }.also { extensions ->
+        httpSources = extensions.flatMap { it.sources }.filterIsInstance<AnimeHttpSource>().associateBy { it.id }
     }
 
     private fun loadOne(

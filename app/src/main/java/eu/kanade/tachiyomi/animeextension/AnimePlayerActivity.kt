@@ -148,6 +148,7 @@ class AnimePlayerActivity :
             object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
                     toast("Gagal memutar: ${error.errorCodeName}")
+                    forgetCurrent()
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -188,6 +189,13 @@ class AnimePlayerActivity :
         toast(current.title)
     }
 
+    private fun forgetCurrent(index: Int? = null) {
+        val current = queue ?: return
+        val source = current.source ?: return
+        val episode = current.episodes[index ?: current.index]
+        lifecycleScope.launch { forgetVideos(source, episode) }
+    }
+
     private fun playNext() {
         val current = queue ?: return
         val index = current.nextIndex() ?: return
@@ -208,6 +216,7 @@ class AnimePlayerActivity :
                 throw e
             } catch (e: Throwable) {
                 toast("Gagal: ${e.message ?: e.javaClass.simpleName}")
+                forgetCurrent(index)
             }
             switching = false
         }

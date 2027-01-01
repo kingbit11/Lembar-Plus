@@ -67,6 +67,11 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Remove the "Refresh library covers" advanced setting, since a library update with "Automatically refresh metadata" turned on does the same ([@AntsyLich](https://github.com/AntsyLich))
 
 ### Fixed
+- Show progress while installing or updating an anime extension, and stop repeated taps from damaging the download ([@kingbit11](https://github.com/kingbit11))
+- Fix some anime covers staying blank ([@kingbit11](https://github.com/kingbit11))
+- Fetch a new video link after an anime episode fails to play ([@kingbit11](https://github.com/kingbit11))
+- Make long anime episode lists scroll more smoothly ([@kingbit11](https://github.com/kingbit11))
+- Allow retrying a failed anime global search with the same words ([@kingbit11](https://github.com/kingbit11))
 - Play downloaded anime episodes without internet, from the download queue or the anime page ([@kingbit11](https://github.com/kingbit11))
 - Play the downloaded file when starting or moving to the next anime episode, instead of streaming it ([@kingbit11](https://github.com/kingbit11))
 - Add the missing settings screen for anime extensions (source menu → Settings) ([@kingbit11](https://github.com/kingbit11))

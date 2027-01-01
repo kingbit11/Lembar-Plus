@@ -38,12 +38,22 @@ private fun AnimeHttpSource.usesHosters(): Boolean {
 private const val CACHE_MS = 5 * 60_000L
 private val videoCache = ConcurrentHashMap<String, Pair<Long, List<VideoOption>>>()
 
+private fun cacheKey(source: AnimeSource, episode: SEpisode) = "${source.id}|${episode.url}"
+
 private fun cached(source: AnimeSource, episode: SEpisode): List<VideoOption>? =
-    videoCache["${source.id}|${episode.url}"]
+    videoCache[cacheKey(source, episode)]
         ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
         ?.second
 
 fun clearVideoCache() = videoCache.clear()
+
+/** Membuang link yang gagal, termasuk salinan halamannya di cache HTTP, agar percobaan berikutnya mengambil baru. */
+suspend fun forgetVideos(source: AnimeSource, episode: SEpisode) {
+    videoCache.remove(cacheKey(source, episode))
+    withContext(Dispatchers.IO) {
+        runCatching { (source as? AnimeHttpSource)?.client?.cache?.evictAll() }
+    }
+}
 
 /**
  * Daftar video, dikirim bertahap setiap kali satu server selesai menjawab.
@@ -111,7 +121,7 @@ private suspend fun extensionVideos(
 suspend fun loadVideos(source: AnimeSource, episode: SEpisode): List<VideoOption> {
     cached(source, episode)?.let { return it }
     val videos = videoFlow(source, episode).lastOrNull().orEmpty()
-    if (videos.isNotEmpty()) videoCache["${source.id}|${episode.url}"] = System.currentTimeMillis() to videos
+    if (videos.isNotEmpty()) videoCache[cacheKey(source, episode)] = System.currentTimeMillis() to videos
     return videos
 }
 
@@ -140,14 +150,23 @@ private suspend fun tryResolve(
  * null berarti videonya ada tetapi semuanya ditolak [accept]. Kegagalan lain dilempar apa adanya.
  */
 suspend fun fastVideo(source: AnimeSource, episode: SEpisode, accept: (Video) -> Boolean): Pair<Video, String>? {
-    val first = cached(source, episode)
-        ?: videoFlow(source, episode).firstOrNull { it.isNotEmpty() }.orEmpty()
+    cached(source, episode)?.let { saved ->
+        val (found, failure) = tryResolve(source, saved, accept)
+        if (found != null) return found
+        if (failure == null) return null
+        // Link tersimpan sudah tidak berlaku, cari ulang
+        forgetVideos(source, episode)
+    }
+    val first = videoFlow(source, episode).firstOrNull { it.isNotEmpty() }.orEmpty()
     check(first.isNotEmpty()) { "Sumber tidak memberikan video untuk episode ini" }
     tryResolve(source, first, accept).first?.let { return it }
 
     val (found, failure) = tryResolve(source, loadVideos(source, episode), accept)
     if (found != null) return found
-    failure?.let { throw it }
+    failure?.let {
+        forgetVideos(source, episode)
+        throw it
+    }
     return null
 }
 

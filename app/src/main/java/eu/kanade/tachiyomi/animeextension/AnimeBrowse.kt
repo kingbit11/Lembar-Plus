@@ -170,7 +170,7 @@ private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit, onUpdat
         icon = { AnimeExtensionIcon(extension.pkgName) },
         action = {
             if (onUpdate != null) {
-                TextButton(onClick = onUpdate) { Text("Perbarui") }
+                InstallButton(extension.pkgName, "Perbarui", onUpdate)
             }
             if (!extension.isTrusted) {
                 IconButton(onClick = onTrust) {
@@ -251,7 +251,7 @@ private fun StoreRow(extension: StoreExtension, onInstall: () -> Unit) {
         icon = {
             AsyncImage(model = extension.iconUrl, contentDescription = null, modifier = Modifier.size(48.dp))
         },
-        action = { TextButton(onClick = onInstall) { Text("Pasang") } },
+        action = { InstallButton(extension.pkgName, "Pasang", onInstall) },
     ) {
         Column(Modifier.padding(start = MaterialTheme.padding.medium).weight(1f)) {
             Text(
