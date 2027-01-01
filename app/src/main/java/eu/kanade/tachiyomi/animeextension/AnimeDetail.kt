@@ -190,8 +190,7 @@ fun AnimeDetail(
                     nextUpdate = nextUpdate,
                     isUserIntervalMode = false,
                     onAddToLibraryClicked = {
-                        library.toggle(entry)
-                        detail?.takeUnless { it.offline }?.let { AnimeUpdates.record(context, entry, it.episodes) }
+                        library.toggle(entry, detail?.takeUnless { it.offline }?.episodes)
                     },
                     onWebViewClicked = (source as? AnimeHttpSource)?.let { http ->
                         {

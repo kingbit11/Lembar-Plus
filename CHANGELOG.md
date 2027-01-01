@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Fixed
+- Anime saved by long press, from history or by migration now detect new episodes from the start
 - The unread dot in anime updates disappears once the episode is watched
 - Anime extensions are no longer reloaded every time you return to the anime screen
 - Opening a saved anime while extensions are still loading no longer says the extension is missing

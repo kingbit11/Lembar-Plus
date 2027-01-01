@@ -32,12 +32,16 @@ import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import logcat.LogPriority
 import mihon.app.di.appGraph
+import tachiyomi.core.common.util.system.logcat
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -120,6 +124,9 @@ data class AnimeUpdate(
 
 object AnimeUpdates {
     private var version by mutableIntStateOf(0)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun knownKey(anime: SavedAnime) = "known|${anime.sourceId}|${anime.url}"
 
     private fun preferences(context: Context) =
         context.getSharedPreferences("anime_updates", Context.MODE_PRIVATE)
@@ -133,10 +140,33 @@ object AnimeUpdates {
         return preferences(context).readList("entries")
     }
 
+    /**
+     * Mencatat episode yang sudah ada saat anime disimpan, supaya rilis sesudahnya terhitung baru.
+     * [episodes] null berarti daftarnya belum dimuat, jadi diambil dari sumber.
+     */
+    fun setBaseline(context: Context, anime: SavedAnime, episodes: List<SEpisode>?) {
+        if (anime.seasons) return
+        scope.launch {
+            try {
+                val current = episodes
+                    ?: AnimeExtensionLoader.httpSource(context, anime.sourceId)
+                        ?.getAnimeEpisodeUpdate(anime.toSAnime(), emptyList(), false, true)
+                        ?.episodes
+                    ?: return@launch
+                val urls = current.map { it.url }.toSet()
+                preferences(context).edit().putStringSet(knownKey(anime), urls).apply()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logcat(LogPriority.WARN, e) { "Daftar episode awal gagal dicatat: ${anime.title}" }
+            }
+        }
+    }
+
     /** Mencatat episode yang ada sekarang; yang belum pernah tercatat masuk ke Pembaruan. */
     fun record(context: Context, anime: SavedAnime, episodes: List<SEpisode>) {
         if (episodes.isEmpty()) return
-        val key = "known|${anime.sourceId}|${anime.url}"
+        val key = knownKey(anime)
         val known = preferences(context).getStringSet(key, null)
         val fresh = if (known == null) emptyList() else episodes.filter { it.url !in known }
         preferences(context).edit().putStringSet(key, episodes.map { it.url }.toSet()).apply()

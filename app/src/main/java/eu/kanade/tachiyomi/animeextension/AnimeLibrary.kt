@@ -37,7 +37,8 @@ data class SavedAnime(
 
 /** Pustaka anime sederhana, disimpan di SharedPreferences. */
 class AnimeLibrary(context: Context) {
-    private val preferences = context.getSharedPreferences("anime_library", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val preferences = app.getSharedPreferences("anime_library", Context.MODE_PRIVATE)
 
     // Diturunkan dari penyimpanan supaya ikut berubah setelah Backup dipulihkan
     val entries: List<SavedAnime> by derivedStateOf {
@@ -47,14 +48,14 @@ class AnimeLibrary(context: Context) {
 
     fun contains(sourceId: Long, url: String) = entries.any { it.sourceId == sourceId && it.url == url }
 
-    fun toggle(entry: SavedAnime) {
-        save(
-            if (contains(entry.sourceId, entry.url)) {
-                entries.filterNot { it.sourceId == entry.sourceId && it.url == entry.url }
-            } else {
-                entries + entry
-            },
-        )
+    /** [episodes] diisi kalau daftar episodenya sudah dimuat, supaya tidak diambil dua kali. */
+    fun toggle(entry: SavedAnime, episodes: List<SEpisode>? = null) {
+        if (contains(entry.sourceId, entry.url)) {
+            save(entries.filterNot { it.sourceId == entry.sourceId && it.url == entry.url })
+        } else {
+            save(entries + entry)
+            AnimeUpdates.setBaseline(app, entry, episodes)
+        }
     }
 
     /** Dipakai saat migrasi sumber; posisi di pustaka tetap. */
@@ -64,6 +65,7 @@ class AnimeLibrary(context: Context) {
                 .map { if (it.sourceId == from.sourceId && it.url == from.url) to else it }
                 .distinctBy { it.sourceId to it.url },
         )
+        AnimeUpdates.setBaseline(app, to, episodes = null)
     }
 
     private fun save(updated: List<SavedAnime>) {
