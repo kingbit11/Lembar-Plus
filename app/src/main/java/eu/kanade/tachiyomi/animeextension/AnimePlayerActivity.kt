@@ -19,6 +19,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -28,8 +30,12 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
+import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -65,7 +71,9 @@ private fun subtitleMime(url: String) = when (url.substringBefore('?').substring
     else -> MimeTypes.TEXT_VTT
 }
 
-class AnimePlayerActivity : ComponentActivity() {
+class AnimePlayerActivity :
+    ComponentActivity(),
+    SecureActivityDelegate by SecureActivityDelegateImpl() {
 
     private var player: ExoPlayer? = null
     private var http: OkHttpDataSource.Factory? = null
@@ -73,6 +81,11 @@ class AnimePlayerActivity : ComponentActivity() {
     private var nextButton: Button? = null
     private var label = ""
     private var switching = false
+
+    init {
+        // Kunci aplikasi dan layar aman
+        registerSecureActivity(this)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -85,10 +98,17 @@ class AnimePlayerActivity : ComponentActivity() {
             .build()
         val factory = OkHttpDataSource.Factory(client)
         http = factory
+        val movieAudio = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         val exo = ExoPlayer.Builder(this)
             .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, factory)))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
+            // Berbagi fokus audio dengan aplikasi lain, dan jeda saat headset dicabut
+            .setAudioAttributes(movieAudio, true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
         player = exo
 
@@ -173,19 +193,17 @@ class AnimePlayerActivity : ComponentActivity() {
         val index = current.nextIndex() ?: return
         if (switching) return
         switching = true
-        toast("Memuat episode berikutnya…")
         lifecycleScope.launch {
             try {
-                val options = loadVideos(current.source, current.episodes[index])
-                val option = options.firstOrNull { it.label == label }
-                    ?: options.firstOrNull()
-                    ?: error("Tidak ada video")
-                val video = resolveVideo(current.source, option.video)
-                check(!video.usesHttpServer()) { "Video ini butuh server lokal, belum didukung" }
+                val episode = current.episodes[index]
+                val key = current.anime.episodeKey(episode)
+                val local = AnimeDownloads.localVideo(this@AnimePlayerActivity, key)
+                // Label server tetap dipakai setelah memutar file, untuk episode daring berikutnya
+                val (video, videoLabel) = if (local != null) local to label else stream(current.source, episode)
                 saveProgress()
                 current.index = index
                 nextButton?.visibility = View.GONE
-                play(video, option.label, lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+                play(video, videoLabel, lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -193,6 +211,18 @@ class AnimePlayerActivity : ComponentActivity() {
             }
             switching = false
         }
+    }
+
+    private suspend fun stream(source: AnimeSource?, episode: SEpisode): Pair<Video, String> {
+        checkNotNull(source) { "Ekstensi tidak terpasang" }
+        toast("Memuat episode berikutnya…")
+        val options = loadVideos(source, episode)
+        val option = options.firstOrNull { it.label == label }
+            ?: options.firstOrNull()
+            ?: error("Tidak ada video")
+        val video = resolveVideo(source, option.video)
+        check(!video.usesHttpServer()) { "Video ini butuh server lokal, belum didukung" }
+        return video to option.label
     }
 
     private fun saveProgress() {

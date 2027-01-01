@@ -43,6 +43,8 @@ private fun cached(source: AnimeSource, episode: SEpisode): List<VideoOption>? =
         ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
         ?.second
 
+fun clearVideoCache() = videoCache.clear()
+
 /**
  * Daftar video, dikirim bertahap setiap kali satu server selesai menjawab.
  * Kalau ekstensinya kosong atau error, aplikasi mencari sendiri lewat [MirrorResolver].

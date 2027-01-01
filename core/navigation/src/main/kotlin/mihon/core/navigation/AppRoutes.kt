@@ -145,3 +145,6 @@ data object WorkerInfoRoute : NavKey {
 
 @Serializable
 data object AnimeRoute : NavKey
+
+@Serializable
+data class AnimeSourcePreferencesRoute(val sourceId: Long) : NavKey

@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.onEach
 import mihon.app.di.appGraph
 
 interface SecureActivityDelegate {
-    fun registerSecureActivity(activity: AppCompatActivity)
+    fun registerSecureActivity(activity: ComponentActivity)
 
     companion object {
         /**
@@ -77,13 +77,13 @@ interface SecureActivityDelegate {
 
 class SecureActivityDelegateImpl : SecureActivityDelegate, DefaultLifecycleObserver {
 
-    private lateinit var activity: AppCompatActivity
+    private lateinit var activity: ComponentActivity
 
     @Inject private lateinit var preferences: BasePreferences
 
     @Inject private lateinit var securityPreferences: SecurityPreferences
 
-    override fun registerSecureActivity(activity: AppCompatActivity) {
+    override fun registerSecureActivity(activity: ComponentActivity) {
         this.activity = activity
         activity.lifecycle.addObserver(this)
     }

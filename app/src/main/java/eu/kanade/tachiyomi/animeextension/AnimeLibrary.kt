@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SEpisode
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -26,6 +27,9 @@ data class SavedAnime(
         it.fetch_type = if (seasons) FetchType.Seasons else FetchType.Episodes
         it.memo = memo
     }
+
+    /** Kunci progres tonton dan unduhan satu episode. */
+    fun episodeKey(episode: SEpisode) = "$sourceId|$url|${episode.url}"
 }
 
 /** Pustaka anime sederhana, disimpan di SharedPreferences. */

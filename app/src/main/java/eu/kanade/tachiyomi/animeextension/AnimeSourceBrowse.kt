@@ -47,6 +47,7 @@ import eu.kanade.presentation.components.SearchToolbar
 import eu.kanade.presentation.library.components.CommonMangaItemDefaults
 import eu.kanade.presentation.library.components.MangaCompactGridItem
 import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.ConfigurableAnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import eu.kanade.tachiyomi.animesource.model.SAnime
@@ -55,6 +56,8 @@ import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import mihon.core.navigation.AnimeSourcePreferencesRoute
+import mihon.core.navigation.LocalNavigator
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.Verified
@@ -86,6 +89,7 @@ fun AnimeSourceBrowse(source: AnimeSource, browse: AnimeBrowseViewModel, library
     var loading by remember(state) { mutableStateOf(state.loadedPage < state.page) }
     var error by remember(state) { mutableStateOf<String?>(null) }
     val http = source as? AnimeHttpSource
+    val navigator = LocalNavigator.current
 
     LaunchedEffect(state, state.page, retry) {
         val page = state.page
@@ -142,26 +146,41 @@ fun AnimeSourceBrowse(source: AnimeSource, browse: AnimeBrowseViewModel, library
                         if (state.query.isNotEmpty()) browse.showListing(AnimeListing.Popular)
                     },
                     actions = {
-                        if (http != null) {
-                            AppBarActions(
-                                listOf(
-                                    AppBar.OverflowAction(
-                                        title = stringResource(MR.strings.action_open_in_web_view),
-                                        onClick = {
-                                            runCatching {
-                                                context.startActivity(
-                                                    WebViewActivity.newIntent(
-                                                        context,
-                                                        http.getHomeUrl(),
-                                                        title = source.name,
-                                                    ),
-                                                )
-                                            }
-                                        },
-                                    ),
-                                ),
-                            )
-                        }
+                        val webViewTitle = stringResource(MR.strings.action_open_in_web_view)
+                        val settingsTitle = stringResource(MR.strings.action_settings)
+                        AppBarActions(
+                            buildList<AppBar.AppBarAction> {
+                                if (http != null) {
+                                    add(
+                                        AppBar.OverflowAction(
+                                            title = webViewTitle,
+                                            onClick = {
+                                                runCatching {
+                                                    context.startActivity(
+                                                        WebViewActivity.newIntent(
+                                                            context,
+                                                            http.getHomeUrl(),
+                                                            title = source.name,
+                                                        ),
+                                                    )
+                                                }
+                                            },
+                                        ),
+                                    )
+                                }
+                                if (source is ConfigurableAnimeSource) {
+                                    add(
+                                        AppBar.OverflowAction(
+                                            title = settingsTitle,
+                                            onClick = {
+                                                browse.expectNewSettings()
+                                                navigator.push(AnimeSourcePreferencesRoute(source.id))
+                                            },
+                                        ),
+                                    )
+                                }
+                            },
+                        )
                     },
                 )
                 Row(

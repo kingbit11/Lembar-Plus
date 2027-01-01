@@ -55,7 +55,6 @@ import eu.kanade.presentation.more.settings.widget.SwitchPreferenceWidget
 import eu.kanade.presentation.more.settings.widget.TextPreferenceWidget
 import eu.kanade.tachiyomi.data.preference.SharedPreferencesDataStore
 import eu.kanade.tachiyomi.source.ConfigurableSource
-import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.displayName
 import eu.kanade.tachiyomi.source.sourcePreferences
 import eu.kanade.tachiyomi.util.view.setIncognito
@@ -69,8 +68,29 @@ import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 
+/** What the preference screen needs from a comic or anime source. */
+class ExtensionPreferences(
+    val title: String,
+    val sharedPreferences: SharedPreferences?,
+    val setup: (PreferenceScreen) -> Unit,
+)
+
 @Composable
 fun SourcePreferencesScreen(sourceId: Long) {
+    val context = LocalContext.current
+    ExtensionPreferencesScreen {
+        val source = context.appGraph.sourceManager.getOrStub(sourceId)
+        val configurable = source as? ConfigurableSource
+        // Reading a value loads the file, which shouldn't happen on the main thread
+        val sharedPreferences = configurable?.let {
+            withContext(Dispatchers.IO) { it.sourcePreferences().apply { all } }
+        }
+        ExtensionPreferences(source.displayName, sharedPreferences) { configurable?.setupPreferenceScreen(it) }
+    }
+}
+
+@Composable
+fun ExtensionPreferencesScreen(load: suspend () -> ExtensionPreferences) {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
 
@@ -78,12 +98,7 @@ fun SourcePreferencesScreen(sourceId: Long) {
     var savedDialogKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     val screen by produceState<ExtensionPreferenceScreen?>(initialValue = null) {
-        val source = context.appGraph.sourceManager.getOrStub(sourceId)
-        // Reading a value loads the file, which shouldn't happen on the main thread
-        val sourcePreferences = (source as? ConfigurableSource)?.let {
-            withContext(Dispatchers.IO) { it.sourcePreferences().apply { all } }
-        }
-        value = ExtensionPreferenceScreen(context, source, sourcePreferences, savedDialogKey)
+        value = ExtensionPreferenceScreen(context, load(), savedDialogKey)
     }
 
     val preferenceScreen = screen
@@ -121,18 +136,17 @@ fun SourcePreferencesScreen(sourceId: Long) {
 }
 
 /**
- * The screen an extension fills in [ConfigurableSource.setupPreferenceScreen]. The [androidx.preference] objects stay
+ * The screen an extension fills in [ExtensionPreferences.setup]. The [androidx.preference] objects stay
  * the model, so extensions keep the exact behaviour of the library, and are only drawn with Compose.
  */
 @Stable
 @SuppressLint("RestrictedApi")
 private class ExtensionPreferenceScreen(
     context: Context,
-    source: Source,
-    sourcePreferences: SharedPreferences?,
+    preferences: ExtensionPreferences,
     dialogKey: String?,
 ) {
-    val title = source.displayName
+    val title = preferences.title
 
     // Bumped on every change the library would rebind a preference's view for
     var version by mutableIntStateOf(0)
@@ -144,13 +158,13 @@ private class ExtensionPreferenceScreen(
 
     init {
         val preferenceManager = PreferenceManager(context)
-        if (sourcePreferences != null) {
-            preferenceManager.preferenceDataStore = SharedPreferencesDataStore(sourcePreferences)
+        preferences.sharedPreferences?.let {
+            preferenceManager.preferenceDataStore = SharedPreferencesDataStore(it)
         }
         preferenceManager.setOnDisplayPreferenceDialogListener { dialogPreference = it as? DialogPreference }
 
         screen = preferenceManager.createPreferenceScreen(context)
-        (source as? ConfigurableSource)?.setupPreferenceScreen(screen)
+        preferences.setup(screen)
         preferenceManager.setPreferences(screen)
         screen.onAttached()
         observe(screen)

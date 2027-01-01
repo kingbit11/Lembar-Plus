@@ -51,14 +51,15 @@ object WatchHistory {
 
 /** Episode yang diputar beserta urutan tontonnya (lama ke baru). */
 data class PlayQueue(
-    val source: AnimeSource,
+    // null kalau ekstensinya sudah tidak ada; file unduhan tetap bisa diputar
+    val source: AnimeSource?,
     val anime: SavedAnime,
     val episodes: List<SEpisode>,
     var index: Int,
 ) {
     val episode get() = episodes[index]
     val title get() = "${anime.title} - ${episode.name}"
-    val progressKey get() = "${anime.sourceId}|${anime.url}|${episode.url}"
+    val progressKey get() = anime.episodeKey(episode)
     val historyEntry get() = HistoryEntry(anime, episode.name, System.currentTimeMillis())
 
     fun nextIndex(): Int? {

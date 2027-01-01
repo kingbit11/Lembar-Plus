@@ -57,6 +57,23 @@ class AnimeBrowseViewModel : ViewModel() {
     var overlay by mutableStateOf<AnimePage?>(null)
     var browsePage = 0
 
+    // Ekstensi baru membaca pengaturannya setelah dibuat ulang
+    private var sourceOutdated = false
+
+    fun expectNewSettings() {
+        sourceOutdated = true
+    }
+
+    fun refreshSource(loaded: List<AnimeSource>) {
+        if (!sourceOutdated) return
+        sourceOutdated = false
+        clearVideoCache()
+        val fresh = loaded.firstOrNull { it.id == source?.id } ?: return
+        source = fresh
+        filters = filtersOf(fresh)
+        grid = AnimeGridState(grid.listing, grid.query)
+    }
+
     fun showTab(index: Int) {
         showStore = false
         overlay = null
@@ -153,7 +170,14 @@ fun AnimeExtensionsScreen() {
     val anime = browse.stack.lastOrNull()
     val overlay = browse.overlay
 
-    LaunchedEffect(reload) { extensions = AnimeExtensionLoader.load(context) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
+
+    LaunchedEffect(reload) {
+        val loaded = AnimeExtensionLoader.load(context)
+        // reload masih 0 berarti layar ini baru diintip lewat gestur kembali, belum benar-benar dibuka
+        if (reload > 0) browse.refreshSource(loaded.flatMap { it.sources })
+        extensions = loaded
+    }
     LaunchedEffect(SectionSwitch.animeTab) {
         SectionSwitch.animeTab?.let {
             browse.showTab(it)
@@ -186,7 +210,7 @@ fun AnimeExtensionsScreen() {
                     navigateUp = up.takeIf { browse.showStore || overlay != null },
                     actions = {
                         if (!browse.showStore && overlay == null && browse.tab == 2) {
-                            TextButton(onClick = { WatchHistory.clear(context) }) { Text("Hapus") }
+                            TextButton(onClick = { confirmClearHistory = true }) { Text("Hapus") }
                         }
                     },
                     scrollBehavior = scrollBehavior,
@@ -238,7 +262,7 @@ fun AnimeExtensionsScreen() {
             }
             // Punya bilah atas sendiri, sama seperti jelajah sumber komik
             source != null -> AnimeSourceBrowse(source, browse, library)
-            overlay == AnimePage.Queue -> AnimeQueue(contentPadding)
+            overlay == AnimePage.Queue -> AnimeQueue(contentPadding, library, sources)
             overlay == AnimePage.Stats -> AnimeStatsPage(contentPadding, library, sources.size)
             overlay == AnimePage.Categories -> AnimeCategoriesPage(contentPadding)
             overlay is AnimePage.MigrateList -> AnimeMigrateList(
@@ -292,6 +316,23 @@ fun AnimeExtensionsScreen() {
                 )
             }
         }
+    }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Hapus semua riwayat tonton?") },
+            text = { Text("Posisi tonton tiap episode tidak ikut terhapus.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        WatchHistory.clear(context)
+                        confirmClearHistory = false
+                    },
+                ) { Text("Hapus semua") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("Batal") } },
+        )
     }
 
     toTrust?.let { extension ->

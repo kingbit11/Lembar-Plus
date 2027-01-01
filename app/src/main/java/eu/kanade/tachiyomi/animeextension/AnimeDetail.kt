@@ -14,7 +14,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.ui.Alignment
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
-import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.presentation.manga.components.ExpandableMangaDescription
 import eu.kanade.presentation.manga.components.MangaActionRow
 import eu.kanade.presentation.manga.components.MangaChapterListItem
@@ -73,12 +72,15 @@ import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
-private class Detail(val info: SAnime, val episodes: List<SEpisode>, val seasons: List<SAnime>)
+private class Detail(
+    val info: SAnime,
+    val episodes: List<SEpisode>,
+    val seasons: List<SAnime>,
+    // Hanya berisi episode unduhan, karena daftar dari sumber gagal dimuat
+    val offline: Boolean = false,
+)
 
 private fun Throwable.readable() = message ?: javaClass.simpleName
-
-private fun progressKey(source: AnimeSource, anime: SAnime, episode: SEpisode) =
-    "${source.id}|${anime.url}|${episode.url}"
 
 @Composable
 fun AnimeDetail(
@@ -123,6 +125,9 @@ fun AnimeDetail(
             throw e
         } catch (e: Throwable) {
             error = e.readable()
+            // Tanpa internet, episode yang sudah diunduh tetap bisa dibuka
+            val downloaded = AnimeDownloads.episodes(context, entry)
+            if (downloaded.isNotEmpty()) detail = Detail(anime, downloaded, emptyList(), offline = true)
         }
     }
 
@@ -136,6 +141,18 @@ fun AnimeDetail(
         .takeIf { it.size >= 2 }
         ?.let { LocalDate.fromEpochDays(((it.first() + (it.first() - it.last()) / (it.size - 1)) / 86_400_000)) }
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    // Episode yang sudah diunduh diputar dari file, bukan streaming
+    fun watch(episode: SEpisode) {
+        val local = AnimeDownloads.localVideo(context, entry.episodeKey(episode))
+        if (local == null) {
+            opening = episode
+        } else {
+            val order = watchOrder(detail?.episodes.orEmpty())
+            val queue = PlayQueue(source, entry, order, order.indexOf(episode))
+            AnimePlayerActivity.start(context, queue, local, local.videoTitle)
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -169,7 +186,7 @@ fun AnimeDetail(
                     isUserIntervalMode = false,
                     onAddToLibraryClicked = {
                         library.toggle(entry)
-                        detail?.let { AnimeUpdates.record(context, entry, it.episodes) }
+                        detail?.takeUnless { it.offline }?.let { AnimeUpdates.record(context, entry, it.episodes) }
                     },
                     onWebViewClicked = (source as? AnimeHttpSource)?.let { http ->
                         {
@@ -199,18 +216,23 @@ fun AnimeDetail(
                 )
             }
             val current = detail
-            if (current == null) {
+            if (error != null) {
                 item {
-                    if (error == null) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    } else {
-                        TextButton(onClick = { retry++ }) { Text("Gagal: $error. Coba lagi") }
-                    }
+                    TextButton(onClick = { retry++ }) { Text("Gagal: $error. Coba lagi") }
                 }
-            } else {
+            } else if (current == null || current.offline) {
+                item {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
+            }
+            if (current != null) {
                 item {
                     Text(
-                        if (current.seasons.isEmpty()) "${current.episodes.size} episode" else "${current.seasons.size} musim",
+                        when {
+                            current.offline -> "${current.episodes.size} episode diunduh"
+                            current.seasons.isEmpty() -> "${current.episodes.size} episode"
+                            else -> "${current.seasons.size} musim"
+                        },
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
@@ -222,9 +244,9 @@ fun AnimeDetail(
                     )
                 }
                 items(current.episodes) { episode ->
-                    val position = WatchProgress.read(context, progressKey(source, anime, episode))
+                    val key = entry.episodeKey(episode)
+                    val position = WatchProgress.read(context, key)
                     tick
-                    val key = progressKey(source, anime, episode)
                     val download = if (key in AnimeDownloads.pending) {
                         Download.State.QUEUE to 0
                     } else {
@@ -247,23 +269,10 @@ fun AnimeDetail(
                         chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
                         // Tekan lama untuk memilih server, kualitas, atau pemutar luar
                         onLongClick = { playing = episode },
-                        onClick = {
-                            val local = AnimeDownloads.localUri(context, key)
-                            if (local == null) {
-                                opening = episode
-                            } else {
-                                val order = watchOrder(current.episodes)
-                                AnimePlayerActivity.start(
-                                    context,
-                                    PlayQueue(source, entry, order, order.indexOf(episode)),
-                                    Video(videoUrl = local.toString(), videoTitle = "Unduhan"),
-                                    "Unduhan",
-                                )
-                            }
-                        },
+                        onClick = { watch(episode) },
                         onDownloadClick = { action ->
                             if (action == ChapterDownloadAction.START || action == ChapterDownloadAction.START_NOW) {
-                                AnimeDownloads.queue(context, source, episode, key, "${anime.title} - ${episode.name}")
+                                AnimeDownloads.queue(context, source, entry, episode)
                             } else {
                                 AnimeDownloads.remove(context, key)
                             }
@@ -280,12 +289,12 @@ fun AnimeDetail(
         )
         // Lanjutkan episode pertama yang belum selesai
         val next = watchOrder(detail?.episodes.orEmpty())
-            .firstOrNull { WatchProgress.read(context, progressKey(source, anime, it)) >= 0 }
+            .firstOrNull { WatchProgress.read(context, entry.episodeKey(it)) >= 0 }
         if (next != null) {
             ExtendedFloatingActionButton(
                 text = { Text("Mulai") },
                 icon = { Icon(MaterialSymbols.RoundedFilled.PlayArrow, contentDescription = null) },
-                onClick = { opening = next },
+                onClick = { watch(next) },
                 modifier = Modifier.align(Alignment.BottomEnd)
                     .padding(16.dp)
                     .padding(bottom = contentPadding.calculateBottomPadding()),
@@ -335,13 +344,13 @@ fun AnimeDetail(
 
     playing?.let { episode ->
         val order = watchOrder(detail?.episodes.orEmpty())
-        VideoDialog(PlayQueue(source, entry, order, order.indexOf(episode)), onDismiss = { playing = null })
+        val queue = PlayQueue(source, entry, order, order.indexOf(episode))
+        VideoDialog(source, queue, onDismiss = { playing = null })
     }
 }
 
 @Composable
-private fun VideoDialog(queue: PlayQueue, onDismiss: () -> Unit) {
-    val source = queue.source
+private fun VideoDialog(source: AnimeSource, queue: PlayQueue, onDismiss: () -> Unit) {
     val episode = queue.episode
     val title = queue.title
     var external by remember { mutableStateOf(false) }
