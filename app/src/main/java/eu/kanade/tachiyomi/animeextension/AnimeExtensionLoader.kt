@@ -26,6 +26,7 @@ data class AnimeExtension(
     val isTrusted: Boolean,
     // Kosong selama ekstensi belum dipercaya
     val sources: List<AnimeSource>,
+    val isNsfw: Boolean,
 )
 
 /** Memuat ekstensi anime yang terpasang di perangkat. Kode ekstensi hanya dijalankan jika tepercaya. */
@@ -111,6 +112,7 @@ object AnimeExtensionLoader {
             signatureHash = signatureHash,
             isTrusted = isTrusted,
             sources = sources,
+            isNsfw = metaData.getInt(METADATA_NSFW) == 1,
         )
     }
 }

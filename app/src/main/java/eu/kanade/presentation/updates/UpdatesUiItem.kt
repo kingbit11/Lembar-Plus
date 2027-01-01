@@ -1,5 +1,8 @@
 package eu.kanade.presentation.updates
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import tachiyomi.presentation.core.i18n.pluralStringResource
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.combinedClickable
@@ -195,6 +198,9 @@ private fun UpdatesUiItem(
 
     Row(
         modifier = modifier
+            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .selectedBackground(selected)
             .combinedClickable(
                 onClick = onClick,

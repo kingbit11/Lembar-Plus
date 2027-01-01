@@ -47,6 +47,18 @@ class AnimeLibrary(context: Context) {
         } else {
             entries + entry
         }
+        save()
+    }
+
+    /** Dipakai saat migrasi sumber; posisi di pustaka tetap. */
+    fun replace(from: SavedAnime, to: SavedAnime) {
+        entries = entries
+            .map { if (it.sourceId == from.sourceId && it.url == from.url) to else it }
+            .distinctBy { it.sourceId to it.url }
+        save()
+    }
+
+    private fun save() {
         preferences.edit().putString("entries", Json.encodeToString(entries)).apply()
     }
 }

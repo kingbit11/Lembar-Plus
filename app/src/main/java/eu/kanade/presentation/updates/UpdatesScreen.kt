@@ -1,5 +1,8 @@
 package eu.kanade.presentation.updates
 
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -140,6 +143,13 @@ fun UpdateScreen(
                             contentPadding = contentPadding,
                         ) {
                             updatesLastUpdatedItem(lastUpdated)
+
+                            item(key = "updates-check") {
+                                FilledTonalButton(
+                                    onClick = { scope.launch { val _ = onUpdateLibrary() } },
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                ) { Text("Periksa pembaruan") }
+                            }
 
                             updatesUiItems(
                                 uiModels = state.getUiModel(timeZone),

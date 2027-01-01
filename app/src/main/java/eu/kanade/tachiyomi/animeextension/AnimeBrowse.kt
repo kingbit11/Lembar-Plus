@@ -1,11 +1,30 @@
 package eu.kanade.tachiyomi.animeextension
 
+import android.widget.Toast
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ListItem
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import coil3.compose.AsyncImage
+import eu.kanade.presentation.components.AppBar
+import eu.kanade.presentation.components.TabContent
+import eu.kanade.presentation.components.TabbedScreen
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import mihon.icons.materialsymbols.rounded.FilterList
+import mihon.icons.materialsymbols.rounded.Storage
+import mihon.icons.materialsymbols.rounded.TravelExplore
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,8 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -23,7 +40,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -138,7 +154,7 @@ private fun SourceRow(
 }
 
 @Composable
-private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit) {
+private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit, onUpdate: (() -> Unit)? = null) {
     val context = LocalContext.current
     val language = extension.sources.map { it.lang }.distinct().singleOrNull()
     val facts = listOfNotNull(
@@ -153,6 +169,9 @@ private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit) {
         onClickItem = { if (!extension.isTrusted) onTrust() },
         icon = { AnimeExtensionIcon(extension.pkgName) },
         action = {
+            if (onUpdate != null) {
+                TextButton(onClick = onUpdate) { Text("Perbarui") }
+            }
             if (!extension.isTrusted) {
                 IconButton(onClick = onTrust) {
                     Icon(
@@ -201,19 +220,89 @@ private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit) {
     }
 }
 
+/** Sumber yang dimatikan lewat tombol saring. */
+object AnimeSourceFilter {
+    private var version by mutableIntStateOf(0)
+
+    private fun preferences(context: Context) =
+        context.getSharedPreferences("anime_browse", Context.MODE_PRIVATE)
+
+    fun disabled(context: Context): Set<String> {
+        version
+        return preferences(context).getStringSet("disabled", null).orEmpty().toSet()
+    }
+
+    fun toggle(context: Context, id: String) {
+        val current = disabled(context)
+        val next = if (id in current) current - id else current + id
+        preferences(context).edit().putStringSet("disabled", next).apply()
+        version++
+    }
+}
+
+@Composable
+private fun StoreRow(extension: StoreExtension, onInstall: () -> Unit) {
+    BaseBrowseItem(
+        modifier = Modifier
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer),
+        onClickItem = onInstall,
+        icon = {
+            AsyncImage(model = extension.iconUrl, contentDescription = null, modifier = Modifier.size(48.dp))
+        },
+        action = { TextButton(onClick = onInstall) { Text("Pasang") } },
+    ) {
+        Column(Modifier.padding(start = MaterialTheme.padding.medium).weight(1f)) {
+            Text(
+                text = extension.name.removePrefix("Aniyomi: "),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                text = "${extension.lang} \u2022 ${extension.versionName}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Kerangkanya sama persis dengan Jelajahi komik: Sumber, Ekstensi, Migrasi. */
 @Composable
 fun AnimeBrowseTab(
-    contentPadding: PaddingValues,
     extensions: List<AnimeExtension>,
+    library: List<SavedAnime>,
+    initialPage: Int,
+    onPageChange: (Int) -> Unit,
     onOpen: (AnimeSource, AnimeListing) -> Unit,
     onTrust: (AnimeExtension) -> Unit,
     onStore: () -> Unit,
+    onGlobalSearch: () -> Unit,
+    onMigrate: (Long) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val preferences = remember { context.getSharedPreferences("anime_browse", Context.MODE_PRIVATE) }
-    var page by rememberSaveable { mutableIntStateOf(0) }
     var pinned by remember { mutableStateOf(preferences.getStringSet("pinned", null).orEmpty().toSet()) }
     val lastUsed = preferences.getString("last", null)
+    var showFilter by remember { mutableStateOf(false) }
+    var store by remember { mutableStateOf(emptyList<StoreExtension>()) }
+    val storeUrl = remember {
+        context.getSharedPreferences("anime_store", Context.MODE_PRIVATE).getString("url", null).orEmpty()
+    }
+
+    LaunchedEffect(storeUrl) {
+        if (storeUrl.isEmpty()) return@LaunchedEffect
+        try {
+            store = fetchExtensions(context, storeUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Toast.makeText(context, "Gagal memuat toko ekstensi", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun open(source: AnimeSource, listing: AnimeListing) {
         preferences.edit().putString("last", source.id.toString()).apply()
@@ -226,8 +315,27 @@ fun AnimeBrowseTab(
         preferences.edit().putStringSet("pinned", pinned).apply()
     }
 
+    fun installFromStore(extension: StoreExtension) {
+        scope.launch {
+            try {
+                install(context, extension)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Toast.makeText(context, "Gagal memasang: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val disabled = AnimeSourceFilter.disabled(context)
     val packages = extensions.flatMap { extension -> extension.sources.map { it.id to extension.pkgName } }.toMap()
-    val sources = extensions.flatMap { it.sources }
+    val allSources = extensions.flatMap { it.sources }
+    val sources = allSources.filterNot { it.id.toString() in disabled }
+    val byPackage = store.associateBy { it.pkgName }
+    val updates = extensions.filter { (byPackage[it.pkgName]?.versionCode ?: 0L) > it.versionCode }
+    val installed = extensions - updates.toSet()
+    val available = store.filter { item -> extensions.none { it.pkgName == item.pkgName } }
+
     val lastTitle = stringResource(MR.strings.last_used_source)
     val pinnedTitle = stringResource(MR.strings.pinned_sources)
     val groups = buildList<Pair<String, List<AnimeSource>>> {
@@ -240,33 +348,117 @@ fun AnimeBrowseTab(
             .forEach { (language, list) -> add(language to list) }
     }
 
-    Column(Modifier.padding(top = contentPadding.calculateTopPadding())) {
-        PrimaryTabRow(selectedTabIndex = page) {
-            listOf("Sumber", "Ekstensi").forEachIndexed { index, title ->
-                Tab(selected = page == index, onClick = { page = index }, text = { Text(title) })
-            }
-        }
-        LazyColumn(contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding())) {
-            if (page == 0) {
-                if (sources.isEmpty()) item { Text("Belum ada sumber anime", Modifier.padding(16.dp)) }
-                groups.forEach { (title, list) ->
-                    item { GroupTitle(title) }
-                    items(list) { source ->
-                        SourceRow(
-                            source = source,
-                            pkgName = packages[source.id],
-                            pinned = source.id.toString() in pinned,
-                            onOpen = { open(source, it) },
-                            onPin = { togglePin(source) },
+    val tabs = listOf(
+        TabContent(
+            titleRes = MR.strings.label_sources,
+            actions = listOf(
+                AppBar.Action(
+                    title = stringResource(MR.strings.action_global_search),
+                    icon = MaterialSymbols.Rounded.TravelExplore,
+                    onClick = onGlobalSearch,
+                ),
+                AppBar.Action(
+                    title = stringResource(MR.strings.action_filter),
+                    icon = MaterialSymbols.Rounded.FilterList,
+                    onClick = { showFilter = true },
+                ),
+            ),
+            content = { padding, _ ->
+                LazyColumn(contentPadding = padding) {
+                    if (sources.isEmpty()) item { Text("Belum ada sumber anime", Modifier.padding(16.dp)) }
+                    groups.forEach { (title, list) ->
+                        item { GroupTitle(title) }
+                        items(list) { source ->
+                            SourceRow(
+                                source = source,
+                                pkgName = packages[source.id],
+                                pinned = source.id.toString() in pinned,
+                                onOpen = { open(source, it) },
+                                onPin = { togglePin(source) },
+                            )
+                        }
+                    }
+                }
+            },
+        ),
+        TabContent(
+            titleRes = MR.strings.label_extensions,
+            badgeNumber = updates.size.takeIf { it > 0 },
+            actions = listOf(
+                AppBar.Action(
+                    title = stringResource(MR.strings.extensionStores),
+                    icon = MaterialSymbols.Rounded.Storage,
+                    onClick = onStore,
+                ),
+            ),
+            content = { padding, _ ->
+                LazyColumn(contentPadding = padding) {
+                    if (extensions.isEmpty() && store.isEmpty()) {
+                        item { TextButton(onClick = onStore) { Text("Buka toko ekstensi") } }
+                    }
+                    if (updates.isNotEmpty()) item { GroupTitle("Pembaruan tersedia") }
+                    items(updates) { extension ->
+                        ExtensionRow(
+                            extension = extension,
+                            onTrust = { onTrust(extension) },
+                            onUpdate = { byPackage[extension.pkgName]?.let { installFromStore(it) } },
+                        )
+                    }
+                    if (installed.isNotEmpty()) item { GroupTitle("Terpasang") }
+                    items(installed) { extension ->
+                        ExtensionRow(extension, onTrust = { onTrust(extension) })
+                    }
+                    if (available.isNotEmpty()) item { GroupTitle("Tersedia") }
+                    items(available) { extension ->
+                        StoreRow(extension) { installFromStore(extension) }
+                    }
+                }
+            },
+        ),
+        TabContent(
+            titleRes = MR.strings.label_migration,
+            content = { padding, _ ->
+                val counts = library.groupingBy { it.sourceId }.eachCount().toList()
+                LazyColumn(contentPadding = padding) {
+                    if (counts.isEmpty()) item { Text("Pustaka anime masih kosong", Modifier.padding(16.dp)) }
+                    items(counts) { (id, count) ->
+                        ListItem(
+                            headlineContent = {
+                                Text(allSources.firstOrNull { it.id == id }?.name ?: "Ekstensi tidak terpasang")
+                            },
+                            supportingContent = { Text("$count anime") },
+                            leadingContent = { AnimeExtensionIcon(packages[id]) },
+                            modifier = Modifier.clickable { onMigrate(id) },
                         )
                     }
                 }
-            } else {
-                item { TextButton(onClick = onStore) { Text("Buka toko ekstensi") } }
-                items(extensions) { extension ->
-                    ExtensionRow(extension, onTrust = { onTrust(extension) })
+            },
+        ),
+    )
+
+    val state = rememberPagerState(initialPage = initialPage) { tabs.size }
+    LaunchedEffect(state.currentPage) { onPageChange(state.currentPage) }
+    TabbedScreen(titleRes = MR.strings.browse, tabs = tabs, state = state)
+
+    if (showFilter) {
+        AlertDialog(
+            onDismissRequest = { showFilter = false },
+            title = { Text(stringResource(MR.strings.action_filter)) },
+            text = {
+                LazyColumn {
+                    items(allSources) { source ->
+                        val id = source.id.toString()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { AnimeSourceFilter.toggle(context, id) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = id !in disabled, onCheckedChange = null)
+                            Text("${source.name} (${source.lang})", Modifier.padding(12.dp))
+                        }
+                    }
                 }
-            }
-        }
+            },
+            confirmButton = { TextButton(onClick = { showFilter = false }) { Text("Selesai") } },
+        )
     }
 }

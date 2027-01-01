@@ -1,18 +1,23 @@
 package eu.kanade.tachiyomi.animeextension
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import dev.zacsweers.metrox.viewmodel.metroViewModel
+import eu.kanade.presentation.more.MoreScreen
+import eu.kanade.presentation.more.settings.screen.SettingsDataScreen
+import eu.kanade.presentation.more.settings.screen.openSettings
+import eu.kanade.tachiyomi.ui.home.SectionSwitch
+import eu.kanade.tachiyomi.ui.more.DownloadQueueState
+import eu.kanade.tachiyomi.ui.more.MoreViewModel
+import mihon.core.navigation.AboutRoute
+import mihon.presentation.core.util.isTabletUi
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -31,12 +36,10 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import eu.kanade.presentation.components.AppBar
-import eu.kanade.presentation.more.settings.screen.SettingsMainScreen
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.SAnime
 import mihon.app.di.appGraph
-import mihon.core.navigation.LocalBackButtonVisibility
 import mihon.core.navigation.LocalNavigator
 import tachiyomi.presentation.core.components.material.Scaffold
 
@@ -50,7 +53,17 @@ class AnimeBrowseViewModel : ViewModel() {
     var filters by mutableStateOf(AnimeFilterList())
         private set
     var showStore by mutableStateOf(false)
-    var tab by mutableIntStateOf(0)
+    var tab by mutableIntStateOf(SectionSwitch.animeTab ?: 0)
+    var overlay by mutableStateOf<AnimePage?>(null)
+    var browsePage = 0
+
+    fun showTab(index: Int) {
+        showStore = false
+        overlay = null
+        source = null
+        stack.clear()
+        tab = index
+    }
 
     // Anime yang sedang dibuka; musim ditumpuk di atas anime induknya
     val stack = mutableStateListOf<SAnime>()
@@ -93,7 +106,13 @@ class AnimeBrowseViewModel : ViewModel() {
         if (showStore) {
             showStore = false
         } else if (source == null) {
-            tab = 0
+            val current = overlay
+            if (current == null) {
+                tab = 0
+            } else {
+                // Dari pencarian migrasi, mundur ke daftar anime yang dipindahkan
+                overlay = (current as? AnimePage.Search)?.state?.from?.let { AnimePage.MigrateList(it.sourceId) }
+            }
         } else if (stack.isNotEmpty()) {
             stack.removeAt(stack.lastIndex)
             if (stack.isEmpty() && fromLibrary) source = null
@@ -123,18 +142,25 @@ class AnimeGridState(
 fun AnimeExtensionsScreen() {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
-    val showBack = LocalBackButtonVisibility.current
+    val isTabletUi = isTabletUi()
     var extensions by remember { mutableStateOf<List<AnimeExtension>?>(null) }
     var reload by remember { mutableIntStateOf(0) }
     var toTrust by remember { mutableStateOf<AnimeExtension?>(null) }
     val browse = viewModel { AnimeBrowseViewModel() }
+    val more = metroViewModel<MoreViewModel>()
     val library = remember { AnimeLibrary(context) }
     val source = browse.source
     val anime = browse.stack.lastOrNull()
-    val up: () -> Unit = { if (browse.source != null || browse.showStore || browse.tab == 5) browse.back() else navigator.pop() }
+    val overlay = browse.overlay
 
     LaunchedEffect(reload) { extensions = AnimeExtensionLoader.load(context) }
-    BackHandler(enabled = source != null || browse.showStore || browse.tab != 0) { browse.back() }
+    LaunchedEffect(SectionSwitch.animeTab) {
+        SectionSwitch.animeTab?.let {
+            browse.showTab(it)
+            SectionSwitch.animeTab = null
+        }
+    }
+    BackHandler(enabled = source != null || browse.showStore || overlay != null || browse.tab != 0) { browse.back() }
     // Pindai ulang setelah kembali dari pemasang Android
     LifecycleResumeEffect(Unit) {
         reload++
@@ -143,26 +169,47 @@ fun AnimeExtensionsScreen() {
 
     Scaffold(
         topBar = { scrollBehavior ->
-            if (source == null || browse.showStore) AppBar(
-                title = if (browse.showStore) "Toko ekstensi anime" else animeTabTitles().getOrNull(browse.tab)?.let { "$it Anime" } ?: "Antrean unduhan",
-                navigateUp = up.takeIf { browse.showStore || showBack },
-                actions = {
-                    if (source == null && !browse.showStore && browse.tab == 2) {
-                        TextButton(onClick = { WatchHistory.clear(context) }) { Text("Hapus") }
-                    }
-                    if (source == null && !browse.showStore && browse.tab == 3) {
-                        TextButton(onClick = { browse.showStore = true }) { Text("Toko") }
-                    }
-                },
-                scrollBehavior = scrollBehavior,
-            )
+            // Jelajahi dan Lainnya punya bilah atas sendiri, sama seperti komik
+            if (browse.showStore || (source == null && (overlay != null || browse.tab < 3))) {
+                val title = when {
+                    browse.showStore -> "Toko ekstensi anime"
+                    overlay == AnimePage.Queue -> "Antrean unduhan"
+                    overlay == AnimePage.Stats -> "Statistik"
+                    overlay == AnimePage.Categories -> "Kategori"
+                    overlay is AnimePage.MigrateList -> "Migrasi"
+                    overlay is AnimePage.Search -> if (overlay.state.from != null) "Migrasi" else "Pencarian Global"
+                    else -> "${animeTabTitles()[browse.tab]} Anime"
+                }
+                val up: () -> Unit = { browse.back() }
+                AppBar(
+                    title = title,
+                    navigateUp = up.takeIf { browse.showStore || overlay != null },
+                    actions = {
+                        if (!browse.showStore && overlay == null && browse.tab == 2) {
+                            TextButton(onClick = { WatchHistory.clear(context) }) { Text("Hapus") }
+                        }
+                    },
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
         bottomBar = {
-            if (source == null && !browse.showStore && browse.tab < 5) AnimeNavigationBar(browse.tab) { browse.tab = it }
+            if (source == null && !browse.showStore && overlay == null) {
+                AnimeNavigationBar(
+                    selected = browse.tab,
+                    onSelect = { browse.tab = it },
+                    onSwitch = {
+                        SectionSwitch.comicTab = browse.tab
+                        navigator.pop()
+                    },
+                )
+            }
         },
     ) { contentPadding ->
         val list = extensions
         val sources = list.orEmpty().flatMap { it.sources }
+        val disabled = AnimeSourceFilter.disabled(context)
+        val enabled = sources.filterNot { it.id.toString() in disabled }
         val openSaved: (SavedAnime) -> Unit = { saved ->
             val owner = sources.firstOrNull { it.id == saved.sourceId }
             if (owner == null) {
@@ -171,6 +218,8 @@ fun AnimeExtensionsScreen() {
                 browse.openSaved(owner, saved.toSAnime())
             }
         }
+        val bottom = PaddingValues(bottom = contentPadding.calculateBottomPadding())
+        val inner = Modifier.padding(bottom).consumeWindowInsets(bottom)
         when {
             browse.showStore -> AnimeStore(contentPadding, reload)
             source != null && anime != null -> key(anime) {
@@ -189,51 +238,58 @@ fun AnimeExtensionsScreen() {
             }
             // Punya bilah atas sendiri, sama seperti jelajah sumber komik
             source != null -> AnimeSourceBrowse(source, browse, library)
-            browse.tab == 0 -> AnimeLibraryTab(contentPadding, library.entries, openSaved)
+            overlay == AnimePage.Queue -> AnimeQueue(contentPadding)
+            overlay == AnimePage.Stats -> AnimeStatsPage(contentPadding, library, sources.size)
+            overlay == AnimePage.Categories -> AnimeCategoriesPage(contentPadding)
+            overlay is AnimePage.MigrateList -> AnimeMigrateList(
+                contentPadding,
+                library.entries.filter { it.sourceId == overlay.sourceId },
+            ) { browse.overlay = AnimePage.Search(AnimeSearchState(it.title, from = it)) }
+            overlay is AnimePage.Search && overlay.state.from != null -> AnimeMigrateSearch(
+                contentPadding,
+                enabled,
+                overlay.state,
+                library,
+                onDone = { browse.overlay = null },
+            )
+            overlay is AnimePage.Search -> AnimeGlobalSearch(contentPadding, enabled, overlay.state) { owner, picked ->
+                browse.openSaved(owner, picked)
+            }
+            browse.tab == 0 -> AnimeLibraryTab(contentPadding, library, list, openSaved, openSaved)
             browse.tab == 1 -> AnimeUpdatesTab(contentPadding, library.entries, sources, openSaved)
             browse.tab == 2 -> AnimeHistoryTab(contentPadding, library, openSaved)
-            browse.tab == 4 -> AnimeMoreTab(
-                contentPadding,
-                saved = library.entries.size,
-                onStore = { browse.showStore = true },
-                onSettings = { navigator.push(SettingsMainScreen) },
-                onComics = { navigator.pop() },
-                onQueue = { browse.tab = 5 },
-            )
-            browse.tab == 5 -> AnimeQueue(contentPadding)
-            browse.tab == 3 -> AnimeBrowseTab(
-                contentPadding,
-                list.orEmpty(),
-                onOpen = { entry, listing -> browse.open(entry, listing) },
-                onTrust = { toTrust = it },
-                onStore = { browse.showStore = true },
-            )
-            list == null -> LinearProgressIndicator(Modifier.padding(contentPadding).fillMaxWidth())
-            list.isEmpty() -> Text(
-                "Belum ada ekstensi anime. Ketuk Toko untuk memasangnya.",
-                Modifier.padding(contentPadding).padding(16.dp),
-            )
-            else -> LazyColumn(contentPadding = contentPadding) {
-                list.forEach { extension ->
-                    item(key = extension.pkgName) {
-                        ListItem(
-                            headlineContent = { Text(extension.name) },
-                            supportingContent = { Text(extension.versionName) },
-                            trailingContent = if (extension.isTrusted) {
-                                null
-                            } else {
-                                { Button(onClick = { toTrust = extension }) { Text("Percaya") } }
-                            },
-                        )
-                    }
-                    items(extension.sources) { entry ->
-                        ListItem(
-                            headlineContent = { Text(entry.name) },
-                            supportingContent = { Text(entry.lang) },
-                            modifier = Modifier.clickable { browse.open(entry) }.padding(start = 24.dp),
-                        )
-                    }
-                }
+            browse.tab == 3 -> Box(inner) {
+                AnimeBrowseTab(
+                    extensions = list.orEmpty(),
+                    library = library.entries,
+                    initialPage = browse.browsePage,
+                    onPageChange = { browse.browsePage = it },
+                    onOpen = { entry, listing -> browse.open(entry, listing) },
+                    onTrust = { toTrust = it },
+                    onStore = { browse.showStore = true },
+                    onGlobalSearch = { browse.overlay = AnimePage.Search(AnimeSearchState()) },
+                    onMigrate = { browse.overlay = AnimePage.MigrateList(it) },
+                )
+            }
+            else -> Box(inner) {
+                // Layar yang sama dengan Lainnya komik, hanya tujuan kotaknya yang berbeda
+                val pending = AnimeDownloads.pending.size
+                MoreScreen(
+                    downloadQueueStateProvider = {
+                        if (pending > 0) DownloadQueueState.Downloading(pending) else DownloadQueueState.Stopped
+                    },
+                    downloadedOnly = more.downloadedOnly,
+                    onDownloadedOnlyChange = { more.downloadedOnly = it },
+                    incognitoMode = more.incognitoMode,
+                    onIncognitoModeChange = { more.incognitoMode = it },
+                    onClickDownloadQueue = { browse.overlay = AnimePage.Queue },
+                    onClickCategories = { browse.overlay = AnimePage.Categories },
+                    onClickStats = { browse.overlay = AnimePage.Stats },
+                    onClickDataAndStorage = { navigator.openSettings(SettingsDataScreen, isTabletUi) },
+                    onClickSettings = { navigator.openSettings(twoPane = isTabletUi) },
+                    onClickSupport = {},
+                    onClickAbout = { navigator.openSettings(AboutRoute, isTabletUi) },
+                )
             }
         }
     }

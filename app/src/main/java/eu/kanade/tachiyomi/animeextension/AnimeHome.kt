@@ -1,30 +1,20 @@
 package eu.kanade.tachiyomi.animeextension
 
+import androidx.compose.ui.res.painterResource
 import android.content.Context
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,14 +24,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import eu.kanade.presentation.library.components.MangaCompactGridItem
 import eu.kanade.presentation.util.rememberAnimatedVectorPainter
 import eu.kanade.tachiyomi.R
 import eu.kanade.tachiyomi.animesource.AnimeSource
@@ -53,12 +38,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import mihon.app.di.appGraph
-import mihon.icons.materialsymbols.MaterialSymbols
-import mihon.icons.materialsymbols.rounded.Download
-import mihon.icons.materialsymbols.rounded.Eyeglasses2
-import mihon.icons.materialsymbols.rounded.QueryStats
-import mihon.icons.materialsymbols.rounded.Settings
-import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.i18n.MR
 import tachiyomi.presentation.core.i18n.stringResource
 
@@ -73,7 +52,7 @@ fun animeTabTitles(): List<String> = listOf(
 
 /** Bilah bawah dengan ikon beranimasi yang sama seperti bagian komik. */
 @Composable
-fun AnimeNavigationBar(selected: Int, onSelect: (Int) -> Unit) {
+fun AnimeNavigationBar(selected: Int, onSelect: (Int) -> Unit, onSwitch: () -> Unit) {
     val titles = animeTabTitles()
     val icons = listOf(
         R.drawable.animated_library to null,
@@ -91,35 +70,40 @@ fun AnimeNavigationBar(selected: Int, onSelect: (Int) -> Unit) {
             } else {
                 rememberAnimatedVectorPainter(start, AnimatedImageVector.animatedVectorResource(exit), active)
             }
+            // Tombol tukar komik/anime berada di antara Jelajahi dan Lainnya
+            if (index == 4) {
+                NavigationBarItem(
+                    selected = false,
+                    onClick = onSwitch,
+                    icon = {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_swap_horiz_24dp),
+                            contentDescription = "Pindah ke komik",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    },
+                    label = {
+                        Text(
+                            "Anime",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    },
+                )
+            }
             NavigationBarItem(
                 selected = active,
                 onClick = { onSelect(index) },
                 icon = { Icon(painter = painter, contentDescription = null) },
-                label = { Text(titles[index], maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            )
-        }
-    }
-}
-
-@Composable
-fun AnimeLibraryTab(contentPadding: PaddingValues, entries: List<SavedAnime>, onOpen: (SavedAnime) -> Unit) {
-    if (entries.isEmpty()) {
-        Text("Pustaka kosong. Simpan anime dari tab Jelajahi.", Modifier.padding(contentPadding).padding(16.dp))
-        return
-    }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(110.dp),
-        contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(horizontal = 12.dp),
-    ) {
-        items(entries) { anime ->
-            MangaCompactGridItem(
-                coverData = MangaCover(anime.url.hashCode().toLong(), anime.sourceId, false, anime.cover, null),
-                onClick = { onOpen(anime) },
-                onLongClick = { onOpen(anime) },
-                title = anime.title,
+                label = {
+                    Text(
+                        titles[index],
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
             )
         }
     }
@@ -214,45 +198,5 @@ fun AnimeUpdatesTab(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun AnimeTile(title: String, icon: ImageVector, subtitle: String? = null, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(imageVector = icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Text(title, style = MaterialTheme.typography.titleSmall)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall)
-        }
-    }
-}
-
-@Composable
-fun AnimeMoreTab(
-    contentPadding: PaddingValues,
-    saved: Int,
-    onStore: () -> Unit,
-    onSettings: () -> Unit,
-    onComics: () -> Unit,
-    onQueue: () -> Unit,
-) {
-    val watched = WatchHistory.read(LocalContext.current).size
-    LazyVerticalGrid(
-        columns = GridCells.Fixed(2),
-        contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(horizontal = 12.dp),
-    ) {
-        item { AnimeTile("Antrean unduhan", MaterialSymbols.Rounded.Download, onClick = onQueue) }
-        item { AnimeTile("Toko ekstensi", MaterialSymbols.Rounded.Download, onClick = onStore) }
-        item { AnimeTile("Statistik", MaterialSymbols.Rounded.QueryStats, "$saved di pustaka, $watched di riwayat") {} }
-        item { AnimeTile("Pengaturan", MaterialSymbols.Rounded.Settings, onClick = onSettings) }
-        item { AnimeTile("Kembali ke komik", MaterialSymbols.Rounded.Eyeglasses2, onClick = onComics) }
     }
 }

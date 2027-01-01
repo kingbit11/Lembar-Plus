@@ -40,7 +40,7 @@ import mihon.app.di.appGraph
 import mihon.domain.extension.model.ContentWarning
 import java.io.File
 
-private class StoreExtension(
+internal class StoreExtension(
     val name: String,
     val pkgName: String,
     val apkUrl: String,
@@ -67,7 +67,7 @@ private val indexJson = Json { ignoreUnknownKeys = true }
  * Membaca index.min.json langsung. repo.json sengaja tidak diikuti, karena bisa menunjuk
  * ke format baru yang tidak cocok dengan pembaca toko komik.
  */
-private suspend fun fetchExtensions(context: Context, url: String): List<StoreExtension> = withContext(Dispatchers.IO) {
+internal suspend fun fetchExtensions(context: Context, url: String): List<StoreExtension> = withContext(Dispatchers.IO) {
     require(url.startsWith("https://") && url.endsWith("/index.min.json")) {
         "URL harus diawali https dan berakhiran /index.min.json"
     }
@@ -93,7 +93,7 @@ private suspend fun fetchExtensions(context: Context, url: String): List<StoreEx
 }
 
 /** Mengunduh APK lalu menyerahkannya ke pemasang Android. */
-private suspend fun install(context: Context, extension: StoreExtension) {
+internal suspend fun install(context: Context, extension: StoreExtension) {
     require(extension.apkUrl.startsWith("https://")) { "Alamat APK harus https" }
     val file = withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, "anime_extensions").apply { mkdirs() }

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension
 
+import mihon.app.di.appGraph
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -31,6 +32,7 @@ object WatchHistory {
     }
 
     fun add(context: Context, entry: HistoryEntry) {
+        if (context.appGraph.basePreferences.incognitoMode.get()) return
         val others = read(context).filterNot {
             it.anime.sourceId == entry.anime.sourceId && it.anime.url == entry.anime.url
         }

@@ -83,7 +83,16 @@ internal fun RecommendationBanner() {
         loading = false
     }
 
-    val items = cache
+    BannerPager(
+        cache.map { (manga, source) -> BannerItem(manga.title, source, manga) { navigator.push(MangaRoute(manga.id)) } },
+        loading,
+    )
+}
+
+internal class BannerItem(val title: String, val source: String, val cover: Any, val onClick: () -> Unit)
+
+@Composable
+internal fun BannerPager(items: List<BannerItem>, loading: Boolean) {
     val pager = rememberPagerState { items.size }
     LaunchedEffect(items.size) {
         while (items.size > 1) {
@@ -109,11 +118,11 @@ internal fun RecommendationBanner() {
                 )
             }
             HorizontalPager(state = pager) { page ->
-                val (manga, sourceName) = items[page]
+                val item = items[page]
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clickable { navigator.push(MangaRoute(manga.id)) }
+                        .clickable(onClick = item.onClick)
                         .padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -124,17 +133,17 @@ internal fun RecommendationBanner() {
                     ) {
                         Text("Rekomendasi", color = Color(0xFFFFB629), style = MaterialTheme.typography.labelMedium)
                         Text(
-                            text = manga.title,
+                            text = item.title,
                             color = Color.White,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(sourceName, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
+                        Text(item.source, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                     }
                     AsyncImage(
-                        model = manga,
+                        model = item.cover,
                         contentDescription = null,
                         modifier = Modifier
                             .width(112.dp)

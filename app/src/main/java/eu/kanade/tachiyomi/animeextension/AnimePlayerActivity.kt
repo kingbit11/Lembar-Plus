@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension
 
+import mihon.app.di.appGraph
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -49,6 +50,7 @@ object WatchProgress {
 
     fun save(context: Context, key: String, position: Long, duration: Long) {
         if (duration <= 0 || position <= 0) return
+        if (context.appGraph.basePreferences.incognitoMode.get()) return
         val value = if (position >= duration * 9 / 10) -1L else position
         preferences(context).edit().putLong(key, value).apply()
         version++

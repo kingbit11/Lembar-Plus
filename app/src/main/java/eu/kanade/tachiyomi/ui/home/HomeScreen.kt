@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.ui.home
 
+import androidx.compose.ui.res.painterResource
+import mihon.core.navigation.AnimeRoute
 import androidx.compose.animation.graphics.res.animatedVectorResource
 import androidx.compose.animation.graphics.res.rememberAnimatedVectorPainter
 import androidx.compose.animation.graphics.vector.AnimatedImageVector
@@ -167,7 +169,16 @@ fun HomeScreen() {
         ),
         navigationItemVerticalArrangement = Arrangement.Center,
         navigationItems = {
-            TABS.fastForEach { NavigationSuiteItem(it, tabNavigator, navigationSuiteType) }
+            TABS.fastForEach {
+                // Tombol tukar komik/anime berada di antara Jelajahi dan Lainnya
+                if (it == TopLevelRoute.More) {
+                    SectionSwitchItem(navigationSuiteType) {
+                        SectionSwitch.animeTab = TABS.indexOfFirst { tab -> tab == tabNavigator.current }
+                        navigator.push(AnimeRoute)
+                    }
+                }
+                NavigationSuiteItem(it, tabNavigator, navigationSuiteType)
+            }
         },
     ) {
         val tabStateHolder = rememberSaveableStateHolder()
@@ -206,6 +217,13 @@ fun HomeScreen() {
                 }
             },
         )
+    }
+
+    LaunchedEffect(SectionSwitch.comicTab) {
+        SectionSwitch.comicTab?.let {
+            tabNavigator.replaceAll(TABS[it])
+            SectionSwitch.comicTab = null
+        }
     }
 
     ResultEffect<TabEvent> {
@@ -265,12 +283,36 @@ private fun NavigationSuiteItem(
         label = {
             Text(
                 text = options.title,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         badge = tabBadge(tab),
+    )
+}
+
+@Composable
+private fun SectionSwitchItem(navigationSuiteType: NavigationSuiteType, onClick: () -> Unit) {
+    NavigationSuiteItem(
+        navigationSuiteType = navigationSuiteType,
+        selected = false,
+        onClick = onClick,
+        icon = {
+            Icon(
+                painter = painterResource(R.drawable.ic_swap_horiz_24dp),
+                contentDescription = "Pindah ke anime",
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        },
+        label = {
+            Text(
+                text = "Komik",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+            )
+        },
     )
 }
 

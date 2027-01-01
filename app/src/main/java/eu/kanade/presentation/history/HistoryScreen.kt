@@ -1,5 +1,7 @@
 package eu.kanade.presentation.history
 
+import eu.kanade.presentation.components.ContinueCard
+import eu.kanade.presentation.util.formatChapterNumber
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.items
@@ -87,6 +89,7 @@ fun HistoryScreen(
             } else {
                 HistoryScreenContent(
                     history = it,
+                    showContinue = state.searchQuery.isNullOrEmpty(),
                     contentPadding = contentPadding,
                     onClickCover = { history -> onClickCover(history.mangaId) },
                     onClickResume = { history -> onClickResume(history.mangaId, history.chapterId) },
@@ -101,6 +104,7 @@ fun HistoryScreen(
 @Composable
 private fun HistoryScreenContent(
     history: List<HistoryUiModel>,
+    showContinue: Boolean,
     contentPadding: PaddingValues,
     onClickCover: (HistoryWithRelations) -> Unit,
     onClickResume: (HistoryWithRelations) -> Unit,
@@ -119,6 +123,22 @@ private fun HistoryScreenContent(
     FastScrollLazyColumn(
         contentPadding = contentPadding,
     ) {
+        val latest = history.firstNotNullOfOrNull { (it as? HistoryUiModel.Item)?.item }
+        if (showContinue && latest != null) {
+            item(key = "history-continue", contentType = "continue") {
+                ContinueCard(
+                    label = "Lanjut baca",
+                    title = latest.title,
+                    subtitle = if (latest.chapterNumber > -1) {
+                        "Chapter ${formatChapterNumber(latest.chapterNumber)}"
+                    } else {
+                        ""
+                    },
+                    cover = latest.coverData,
+                    onClick = { onClickResume(latest) },
+                )
+            }
+        }
         items(
             items = history,
             key = { it.key },

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension
 
+import eu.kanade.presentation.components.ContinueCard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -73,6 +74,17 @@ fun AnimeHistoryTab(contentPadding: PaddingValues, library: AnimeLibrary, onOpen
 
     LazyColumn(contentPadding = contentPadding) {
         if (history.isEmpty()) item { Text("Belum ada riwayat tonton", Modifier.padding(16.dp)) }
+        history.firstOrNull()?.let { latest ->
+            item {
+                ContinueCard(
+                    label = "Lanjut tonton",
+                    title = latest.anime.title,
+                    subtitle = latest.episodeName,
+                    cover = coverOf(latest.anime),
+                    onClick = { onOpen(latest.anime) },
+                )
+            }
+        }
         history.groupBy { localDateOf(it.watchedAt, timeZone) }.forEach { (date, group) ->
             item { DateHeader(date) }
             items(group) { entry ->
@@ -170,6 +182,9 @@ fun AnimeUpdateRow(anime: SavedAnime, episode: String, onOpen: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 3.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
             .clickable(onClick = onOpen)
             .height(56.dp)
             .padding(horizontal = MaterialTheme.padding.medium),
