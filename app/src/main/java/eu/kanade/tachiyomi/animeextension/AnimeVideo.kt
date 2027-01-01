@@ -43,14 +43,43 @@ private fun cached(source: AnimeSource, episode: SEpisode): List<VideoOption>? =
         ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
         ?.second
 
-/** Daftar video, dikirim bertahap setiap kali satu server selesai menjawab. */
-@Suppress("DEPRECATION")
+/**
+ * Daftar video, dikirim bertahap setiap kali satu server selesai menjawab.
+ * Kalau ekstensinya kosong atau error, aplikasi mencari sendiri lewat [MirrorResolver].
+ */
 private fun videoFlow(source: AnimeSource, episode: SEpisode): Flow<List<VideoOption>> = channelFlow {
+    var found = false
+    var failure: Throwable? = null
+    try {
+        extensionVideos(source, episode) {
+            if (it.isNotEmpty()) {
+                found = true
+                send(it)
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        failure = e
+    }
+    if (found) return@channelFlow
+
+    if (source is AnimeHttpSource && MirrorResolver(source).load(episode) { send(it) }) return@channelFlow
+    failure?.let { throw it }
+}.flowOn(Dispatchers.IO)
+
+/** Video menurut ekstensinya sendiri. */
+@Suppress("DEPRECATION")
+private suspend fun extensionVideos(
+    source: AnimeSource,
+    episode: SEpisode,
+    emit: suspend (List<VideoOption>) -> Unit,
+) {
     if (source !is AnimeHttpSource || !source.usesHosters()) {
         val videos = source.getVideoList(episode)
         val sorted = if (source is AnimeHttpSource) with(source) { videos.sortVideos() } else videos
-        send(sorted.map { VideoOption(it.videoTitle, it) }.sortedByDescending { it.video.preferred })
-        return@channelFlow
+        emit(sorted.map { VideoOption(it.videoTitle, it) }.sortedByDescending { it.video.preferred })
+        return
     }
 
     val hosters = with(source) { source.getHosterList(episode).sortHosters() }
@@ -64,7 +93,7 @@ private fun videoFlow(source: AnimeSource, episode: SEpisode): Flow<List<VideoOp
                     val videos = hoster.videoList ?: source.getVideoList(hoster)
                     val prefix = hoster.hosterName.takeUnless { it == Hoster.NO_HOSTER_LIST }?.let { "$it - " }.orEmpty()
                     done[index] = with(source) { videos.sortVideos() }.map { VideoOption(prefix + it.videoTitle, it) }
-                    send(done.filterNotNull().flatten().sortedByDescending { it.video.preferred })
+                    emit(done.filterNotNull().flatten().sortedByDescending { it.video.preferred })
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -74,7 +103,7 @@ private fun videoFlow(source: AnimeSource, episode: SEpisode): Flow<List<VideoOp
         }
     }
     if (done.all { it.isNullOrEmpty() }) failure?.let { throw it }
-}.flowOn(Dispatchers.IO)
+}
 
 /** Daftar lengkap dari semua server. */
 suspend fun loadVideos(source: AnimeSource, episode: SEpisode): List<VideoOption> {
