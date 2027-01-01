@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Fixed
+- Downloaded only mode now applies to anime episodes and playback, and ignores unfinished downloads
 - Anime saved by long press, from history or by migration now detect new episodes from the start
 - The unread dot in anime updates disappears once the episode is watched
 - Anime extensions are no longer reloaded every time you return to the anime screen

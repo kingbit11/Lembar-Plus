@@ -227,6 +227,9 @@ class AnimePlayerActivity :
     }
 
     private suspend fun stream(source: AnimeSource?, episode: SEpisode): Pair<Video, String> {
+        check(!appGraph.basePreferences.downloadedOnly.get()) {
+            "Mode hanya unduhan aktif dan episode ini belum diunduh"
+        }
         checkNotNull(source) { "Ekstensi tidak terpasang" }
         toast("Memuat episode berikutnya…")
         val options = loadVideos(source, episode)

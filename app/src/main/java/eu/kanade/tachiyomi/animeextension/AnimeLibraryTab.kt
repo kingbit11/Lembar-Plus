@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import eu.kanade.presentation.library.components.MangaCompactGridItem
+import eu.kanade.tachiyomi.data.download.model.Download
 import mihon.app.di.appGraph
 import tachiyomi.domain.manga.model.MangaCover
 import tachiyomi.presentation.core.util.collectAsState
@@ -43,9 +44,12 @@ fun AnimeLibraryTab(
     var selected by remember { mutableStateOf<SavedAnime?>(null) }
     val categories = AnimeCategories.all(context)
     val downloads = AnimeDownloads.read(context)
+    val statuses by rememberDownloadStatuses(downloads)
+    // Unduhan gagal atau belum selesai tidak dihitung
+    val finished = downloads.filter { statuses[it.id]?.first == Download.State.DOWNLOADED }
     val shown = library.entries.filter { anime ->
         (category !in categories || AnimeCategories.of(context, anime) == category) &&
-            (!downloadedOnly || downloads.any { it.key.startsWith("${anime.sourceId}|${anime.url}|") })
+            (!downloadedOnly || finished.any { it.key.startsWith("${anime.sourceId}|${anime.url}|") })
     }
 
     LazyVerticalGrid(

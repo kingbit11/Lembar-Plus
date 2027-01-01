@@ -22,6 +22,7 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.copyToClipboard
+import mihon.app.di.appGraph
 import kotlinx.datetime.LocalDate
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
@@ -29,6 +30,7 @@ import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaStatus
 import tachiyomi.domain.source.model.StubSource
+import tachiyomi.presentation.core.util.collectAsState
 import android.text.format.DateUtils
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -99,6 +101,7 @@ fun AnimeDetail(
     var opening by remember { mutableStateOf<SEpisode?>(null) }
     var failed by remember { mutableStateOf<Pair<SEpisode, String>?>(null) }
     val context = LocalContext.current
+    val downloadedOnly by remember { context.appGraph.basePreferences.downloadedOnly }.collectAsState()
     val entry = SavedAnime(
         sourceId = source.id,
         url = anime.url,
@@ -113,7 +116,18 @@ fun AnimeDetail(
     }
     // Dibaca di dalam baris episode saja, agar perubahan progres tidak menggambar ulang seluruh layar
     val statuses = rememberDownloadStatuses(downloads.values.toList())
-    val order = remember(detail) { watchOrder(detail?.episodes.orEmpty()) }
+    // Diturunkan, supaya persen unduhan yang berubah tidak menggambar ulang seluruh layar
+    val finished by remember(downloads) {
+        derivedStateOf {
+            downloads.values
+                .filter { statuses.value[it.id]?.first == Download.State.DOWNLOADED }
+                .map { it.key }
+                .toSet()
+        }
+    }
+    val listed = detail?.episodes.orEmpty()
+    val visible = if (downloadedOnly) listed.filter { entry.episodeKey(it) in finished } else listed
+    val order = remember(visible) { watchOrder(visible) }
 
     LaunchedEffect(retry) {
         error = null
@@ -151,11 +165,13 @@ fun AnimeDetail(
     // Episode yang sudah diunduh diputar dari file, bukan streaming
     fun watch(episode: SEpisode) {
         val local = AnimeDownloads.localVideo(context, entry.episodeKey(episode))
-        if (local == null) {
-            opening = episode
-        } else {
-            val queue = PlayQueue(source, entry, order, order.indexOf(episode))
-            AnimePlayerActivity.start(context, queue, local, local.videoTitle)
+        when {
+            local != null -> {
+                val queue = PlayQueue(source, entry, order, order.indexOf(episode))
+                AnimePlayerActivity.start(context, queue, local, local.videoTitle)
+            }
+            downloadedOnly -> toast("Episode ini belum diunduh")
+            else -> opening = episode
         }
     }
 
@@ -233,9 +249,9 @@ fun AnimeDetail(
                 item {
                     Text(
                         when {
-                            current.offline -> "${current.episodes.size} episode diunduh"
-                            current.seasons.isEmpty() -> "${current.episodes.size} episode"
-                            else -> "${current.seasons.size} musim"
+                            current.seasons.isNotEmpty() -> "${current.seasons.size} musim"
+                            current.offline || downloadedOnly -> "${visible.size} episode diunduh"
+                            else -> "${visible.size} episode"
                         },
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -247,7 +263,7 @@ fun AnimeDetail(
                         modifier = Modifier.clickable { onOpenSeason(season) },
                     )
                 }
-                items(current.episodes) { episode ->
+                items(visible) { episode ->
                     val key = entry.episodeKey(episode)
                     val position = WatchProgress.read(context, key)
                     val download = if (key in AnimeDownloads.pending) {
@@ -271,7 +287,7 @@ fun AnimeDetail(
                         chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
                         chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
                         // Tekan lama untuk memilih server, kualitas, atau pemutar luar
-                        onLongClick = { playing = episode },
+                        onLongClick = { if (!downloadedOnly) playing = episode },
                         onClick = { watch(episode) },
                         onDownloadClick = { action ->
                             if (action == ChapterDownloadAction.START || action == ChapterDownloadAction.START_NOW) {
