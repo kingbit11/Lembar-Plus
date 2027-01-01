@@ -3,3 +3,5 @@ lisensi Apache 2.0 (lihat LICENSE). Nama, ikon, warna, dan tampilan telah diubah
 
 Bagian anime berasal dari Animiru (https://github.com/animiruorg/Animiru), lisensi GPL-3.0.
 Karena itu gabungan ini dibagikan dengan GPL-3.0 (lihat LICENSE). Kode dari Mihon tetap Apache-2.0 (LICENSE-APACHE).
+
+Dukungan plugin CloudStream memakai kode dari https://github.com/recloudstream/cloudstream (GPL-3.0).

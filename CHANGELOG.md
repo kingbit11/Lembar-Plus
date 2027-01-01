@@ -10,6 +10,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [Belum dirilis]
+### Ditambahkan
+- Toko ekstensi anime kini bisa memakai repo CloudStream
+
 ## [Unreleased]
 ### Fixed
 - Downloaded episodes can be opened from the anime library after their extension is removed

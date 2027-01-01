@@ -94,14 +94,14 @@ object AnimeExtensionLoader {
                 if (signatures.isEmpty()) return@mapNotNull null
                 InstalledPackage(pkg, signatures.last(), trustExtension.isTrusted(pkg, signatures, stores))
             }
-        val state = listOf<Any>(hideNsfw) +
+        val state = listOf<Any>(hideNsfw, CloudStreamPlugins.installed(context).toSet()) +
             installed.map { Triple(it.info.packageName, it.info.lastUpdateTime, it.isTrusted) }
         val previous = cached
         if (!force && previous != null && state == cachedState) return@withContext previous
 
         val extensions = installed.mapNotNull {
             loadOne(context, it.info, it.signatureHash, it.isTrusted, hideNsfw)
-        }
+        } + CloudStreamPlugins.load(context, hideNsfw)
         httpSources = extensions.flatMap { it.sources }.filterIsInstance<AnimeHttpSource>().associateBy { it.id }
         cachedState = state
         cached = extensions

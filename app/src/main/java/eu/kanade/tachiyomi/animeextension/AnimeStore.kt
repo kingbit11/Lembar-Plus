@@ -166,7 +166,7 @@ internal fun InstallButton(pkgName: String, label: String, onClick: () -> Unit, 
 }
 
 @Composable
-fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("anime_store", Context.MODE_PRIVATE) }
     var url by remember { mutableStateOf(preferences.getString("url", null).orEmpty()) }
@@ -176,6 +176,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
     var extensions by remember { mutableStateOf(emptyList<StoreExtension>()) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var cloudStream by remember { mutableStateOf<List<CsPlugin>?>(null) }
     val installed = remember(refresh, extensions) {
         context.packageManager.getInstalledPackages(0)
             .associate { it.packageName to PackageInfoCompat.getLongVersionCode(it) }
@@ -186,8 +187,12 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
         loading = true
         message = null
         try {
-            extensions = fetchExtensions(context, url)
-            if (extensions.isEmpty()) message = "Tidak ada ekstensi anime yang cocok di toko ini"
+            val plugins = CloudStreamPlugins.fetchRepo(url)
+            cloudStream = plugins
+            if (plugins == null) {
+                extensions = fetchExtensions(context, url)
+                if (extensions.isEmpty()) message = "Tidak ada ekstensi anime yang cocok di toko ini"
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -201,7 +206,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
         OutlinedTextField(
             value = input,
             onValueChange = { input = it },
-            label = { Text("URL toko (…/index.min.json)") },
+            label = { Text("URL toko (index.min.json atau repo.json)") },
             singleLine = true,
             modifier = field,
         )
@@ -210,6 +215,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
                 url = input.trim()
                 preferences.edit().putString("url", url).apply()
                 extensions = emptyList()
+                cloudStream = null
                 request++
             },
             modifier = Modifier.padding(horizontal = 8.dp),
@@ -225,6 +231,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
         }
         message?.let { Text(it, Modifier.padding(16.dp)) }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        cloudStream?.let { CloudStreamStore(it, onChanged) }
         val shown = extensions.filter {
             query.isBlank() || it.name.contains(query.trim(), true) || it.lang.equals(query.trim(), true)
         }

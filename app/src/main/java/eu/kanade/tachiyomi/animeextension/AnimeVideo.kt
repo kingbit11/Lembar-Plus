@@ -95,7 +95,7 @@ private fun videoFlow(source: AnimeSource, episode: SEpisode): Flow<List<VideoOp
     }
     if (found) return@channelFlow
 
-    if (source is AnimeHttpSource && MirrorResolver(source).load(episode) { send(it) }) return@channelFlow
+    if (source is AnimeHttpSource && source !is CloudStreamSource && MirrorResolver(source).load(episode) { send(it) }) return@channelFlow
     failure?.let { throw it }
 }.flowOn(Dispatchers.IO)
 

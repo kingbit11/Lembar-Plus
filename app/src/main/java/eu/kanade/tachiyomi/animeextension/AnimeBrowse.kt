@@ -180,8 +180,13 @@ private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit, onUpdat
             }
             IconButton(
                 onClick = {
-                    val uri = "package:${extension.pkgName}".toUri()
-                    context.startActivity(Intent(Intent.ACTION_DELETE, uri))
+                    if (extension.pkgName.startsWith("cs:")) {
+                        CloudStreamPlugins.remove(context, extension.pkgName.removePrefix("cs:"))
+                        Toast.makeText(context, "Dihapus. Buka ulang menu anime.", Toast.LENGTH_SHORT).show()
+                    } else {
+                        val uri = "package:${extension.pkgName}".toUri()
+                        context.startActivity(Intent(Intent.ACTION_DELETE, uri))
+                    }
                 },
             ) {
                 Icon(
