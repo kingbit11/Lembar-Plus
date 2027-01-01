@@ -57,6 +57,9 @@ class AnimeBrowseViewModel : ViewModel() {
     var overlay by mutableStateOf<AnimePage?>(null)
     var browsePage = 0
 
+    // Anime yang diketuk sebelum ekstensinya selesai dimuat
+    var waiting: SavedAnime? = null
+
     // Ekstensi baru membaca pengaturannya setelah dibuat ulang
     private var sourceOutdated = false
 
@@ -75,6 +78,7 @@ class AnimeBrowseViewModel : ViewModel() {
     }
 
     fun showTab(index: Int) {
+        waiting = null
         showStore = false
         overlay = null
         source = null
@@ -86,6 +90,7 @@ class AnimeBrowseViewModel : ViewModel() {
     val stack = mutableStateListOf<SAnime>()
 
     fun open(entry: AnimeSource, listing: AnimeListing = AnimeListing.Popular) {
+        waiting = null
         fromLibrary = false
         stack.clear()
         filters = filtersOf(entry)
@@ -221,7 +226,10 @@ fun AnimeExtensionsScreen() {
             if (source == null && !browse.showStore && overlay == null) {
                 AnimeNavigationBar(
                     selected = browse.tab,
-                    onSelect = { browse.tab = it },
+                    onSelect = {
+                        browse.waiting = null
+                        browse.tab = it
+                    },
                     onSwitch = {
                         SectionSwitch.comicTab = browse.tab
                         navigator.pop()
@@ -236,10 +244,21 @@ fun AnimeExtensionsScreen() {
         val enabled = sources.filterNot { it.id.toString() in disabled }
         val openSaved: (SavedAnime) -> Unit = { saved ->
             val owner = sources.firstOrNull { it.id == saved.sourceId }
-            if (owner == null) {
-                Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
-            } else {
-                browse.openSaved(owner, saved.toSAnime())
+            when {
+                owner != null -> browse.openSaved(owner, saved.toSAnime())
+                // Dibuka sendiri begitu ekstensinya siap
+                list == null -> {
+                    browse.waiting = saved
+                    Toast.makeText(context, "Memuat ekstensi…", Toast.LENGTH_SHORT).show()
+                }
+                else -> Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
+            }
+        }
+        LaunchedEffect(list) {
+            val waiting = browse.waiting
+            if (list != null && waiting != null) {
+                browse.waiting = null
+                openSaved(waiting)
             }
         }
         val bottom = PaddingValues(bottom = contentPadding.calculateBottomPadding())
