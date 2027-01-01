@@ -56,12 +56,16 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
 import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import logcat.LogPriority
 import okhttp3.OkHttpClient
+import tachiyomi.core.common.util.system.logcat
 import java.util.concurrent.TimeUnit
 
 /** Posisi tonton per episode. Nilai dalam milidetik; 0 belum ditonton, -1 sudah selesai. */
@@ -147,8 +151,9 @@ class AnimePlayerActivity :
     private var http: OkHttpDataSource.Factory? = null
     private var queue: PlayQueue? = null
     private var playerView: PlayerView? = null
-    // Kosong kalau ekstensinya tidak memberi waktu intro
-    private var intros = emptyList<TimeStamp>()
+    // null selama waktu intro masih dicari, kosong kalau tidak ada datanya
+    private var intros: List<TimeStamp>? = null
+    private var introSearch: Job? = null
     private var promptedIntro: TimeStamp? = null
     private var promptedFrom = 0L
     private var controlsShown = false
@@ -263,6 +268,8 @@ class AnimePlayerActivity :
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    // Durasi video baru diketahui setelah siap
+                    if (playbackState == Player.STATE_READY) findIntro()
                     if (playbackState == Player.STATE_ENDED) countdown()
                 }
             },
@@ -353,6 +360,7 @@ class AnimePlayerActivity :
         val position = exo.currentPosition
         val found = intros
         val intro = when {
+            found == null -> null
             found.isEmpty() -> guessedIntro.takeIf { position in it }
             else -> found.firstOrNull { position in it }
         }
@@ -367,6 +375,33 @@ class AnimePlayerActivity :
         button.isVisible = intro != null && (prompting || controlsShown) && playable && !isInPictureInPictureMode
         // Naik di atas bilah waktu selagi kontrol tampil
         button.translationY = if (controlsShown) -dp(76).toFloat() else 0f
+    }
+
+    private fun findIntro() {
+        if (intros != null || introSearch != null) return
+        val exo = player ?: return
+        val current = queue ?: return
+        val preferences = appGraph.basePreferences
+        val episode = current.episode.wholeNumber()
+        val duration = exo.duration
+        val lookupOff = preferences.incognitoMode.get() || preferences.downloadedOnly.get()
+        if (lookupOff || episode == null || duration <= 0) {
+            intros = emptyList()
+            return
+        }
+        introSearch = lifecycleScope.launch {
+            intros = try {
+                // Kalau lambat, tombol tebakan lebih berguna daripada menunggu
+                withTimeoutOrNull(5_000) {
+                    communityIntro(appGraph.networkHelper.client, current.anime.title, episode, duration)
+                }.orEmpty()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                logcat(LogPriority.WARN, e) { "Gagal mencari waktu intro" }
+                emptyList()
+            }
+        }
     }
 
     // Geser tegak: kiri untuk kecerahan, kanan untuk volume
@@ -420,7 +455,9 @@ class AnimePlayerActivity :
         val exo = player ?: return
         val current = queue ?: return
         label = videoLabel
-        intros = video.timestamps.filter { it.isIntro() }
+        introSearch?.cancel()
+        introSearch = null
+        intros = video.timestamps.filter { it.isIntro() }.ifEmpty { null }
         promptedIntro = null
         showEpisodeButtons()
         val headers = video.headers ?: (current.source as? AnimeHttpSource)?.headers
@@ -534,7 +571,7 @@ class AnimePlayerActivity :
     private fun skipIntro() {
         val exo = player ?: return
         val now = exo.currentPosition
-        val end = intros.firstOrNull { now in it }?.end
+        val end = intros?.firstOrNull { now in it }?.end
         exo.seekTo(end?.let { (it * 1000).toLong() } ?: (now + 85_000))
         updateSkipButton()
     }
