@@ -9,14 +9,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ListItem
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.components.TabContent
 import eu.kanade.presentation.components.TabbedScreen
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 import mihon.icons.materialsymbols.rounded.FilterList
 import mihon.icons.materialsymbols.rounded.Storage
 import mihon.icons.materialsymbols.rounded.TravelExplore
@@ -287,7 +285,6 @@ fun AnimeBrowseTab(
     onMigrate: (Long) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val preferences = remember { context.getSharedPreferences("anime_browse", Context.MODE_PRIVATE) }
     var pinned by remember { mutableStateOf(preferences.getStringSet("pinned", null).orEmpty().toSet()) }
     val lastUsed = preferences.getString("last", null)
@@ -317,18 +314,6 @@ fun AnimeBrowseTab(
         val id = source.id.toString()
         pinned = if (id in pinned) pinned - id else pinned + id
         preferences.edit().putStringSet("pinned", pinned).apply()
-    }
-
-    fun installFromStore(extension: StoreExtension) {
-        scope.launch {
-            try {
-                install(context, extension)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Toast.makeText(context, "Gagal memasang: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
     }
 
     val disabled = AnimeSourceFilter.disabled(context)
@@ -405,7 +390,7 @@ fun AnimeBrowseTab(
                         ExtensionRow(
                             extension = extension,
                             onTrust = { onTrust(extension) },
-                            onUpdate = { byPackage[extension.pkgName]?.let { installFromStore(it) } },
+                            onUpdate = { byPackage[extension.pkgName]?.let { install(context, it) } },
                         )
                     }
                     if (installed.isNotEmpty()) item { GroupTitle("Terpasang") }
@@ -414,7 +399,7 @@ fun AnimeBrowseTab(
                     }
                     if (available.isNotEmpty()) item { GroupTitle("Tersedia") }
                     items(available) { extension ->
-                        StoreRow(extension) { installFromStore(extension) }
+                        StoreRow(extension) { install(context, extension) }
                     }
                 }
             },

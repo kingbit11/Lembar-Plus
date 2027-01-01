@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.animeextension
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,10 +20,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -33,7 +33,9 @@ import coil3.compose.AsyncImage
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -94,52 +96,78 @@ internal suspend fun fetchExtensions(context: Context, url: String): List<StoreE
         .sortedBy { it.name.removePrefix("Aniyomi: ").lowercase() }
 }
 
-/** Paket yang APK-nya sedang diunduh, dipakai bersama semua tombol Pasang/Perbarui. */
-private val installing = mutableStateListOf<String>()
+/** Persen unduhan APK per paket (-1 kalau ukurannya tidak diketahui), dipakai semua tombol Pasang/Perbarui. */
+private val installing = mutableStateMapOf<String, Int>()
+
+// Tidak ikut umur layar, supaya pindah halaman tidak membatalkan pemasangan
+private val installScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
 /** Mengunduh APK lalu menyerahkannya ke pemasang Android. */
-internal suspend fun install(context: Context, extension: StoreExtension) {
-    require(extension.apkUrl.startsWith("https://")) { "Alamat APK harus https" }
+internal fun install(context: Context, extension: StoreExtension) {
     if (extension.pkgName in installing) return
-    installing.add(extension.pkgName)
-    try {
-        val file = withContext(Dispatchers.IO) {
-            val directory = File(context.cacheDir, "anime_extensions").apply { mkdirs() }
-            // Nama paket dari toko tidak dipakai langsung sebagai nama file
-            val target = File(directory, "extension-${extension.pkgName.hashCode()}.apk")
-            // Lewat file sementara, agar pemasang yang masih terbuka tidak membaca APK setengah jadi
-            val partial = File(directory, "${target.name}.part")
-            context.appGraph.networkHelper.client.newCall(GET(extension.apkUrl)).awaitSuccess().use { response ->
-                response.body.byteStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
-            }
-            check(partial.renameTo(target)) { "APK tidak bisa disimpan" }
-            target
+    installing[extension.pkgName] = -1
+    val app = context.applicationContext
+    installScope.launch {
+        try {
+            val file = downloadApk(app, extension)
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.provider", file)
+            app.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            val reason = e.message ?: e.javaClass.simpleName
+            Toast.makeText(app, "Gagal memasang ${extension.name}: $reason", Toast.LENGTH_LONG).show()
+        } finally {
+            installing.remove(extension.pkgName)
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        )
-    } finally {
-        installing.remove(extension.pkgName)
     }
 }
 
-/** Tombol Pasang/Perbarui yang berganti jadi lingkaran proses selama APK diunduh. */
+private suspend fun downloadApk(context: Context, extension: StoreExtension): File = withContext(Dispatchers.IO) {
+    require(extension.apkUrl.startsWith("https://")) { "Alamat APK harus https" }
+    val directory = File(context.cacheDir, "anime_extensions").apply { mkdirs() }
+    // Nama paket dari toko tidak dipakai langsung sebagai nama file
+    val target = File(directory, "extension-${extension.pkgName.hashCode()}.apk")
+    // Lewat file sementara, agar pemasang yang masih terbuka tidak membaca APK setengah jadi
+    val partial = File(directory, "${target.name}.part")
+    context.appGraph.networkHelper.client.newCall(GET(extension.apkUrl)).awaitSuccess().use { response ->
+        val total = response.body.contentLength()
+        response.body.byteStream().use { input ->
+            partial.outputStream().use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                var done = 0L
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    done += count
+                    if (total > 0) installing[extension.pkgName] = (done * 100 / total).toInt()
+                }
+            }
+        }
+    }
+    check(partial.renameTo(target)) { "APK tidak bisa disimpan" }
+    target
+}
+
+/** Tombol Pasang/Perbarui yang berganti jadi proses unduhan selama APK diunduh. */
 @Composable
 internal fun InstallButton(pkgName: String, label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    if (pkgName in installing) {
-        CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(24.dp), strokeWidth = 2.dp)
-    } else {
-        TextButton(onClick = onClick, enabled = enabled) { Text(label) }
+    val percent = installing[pkgName]
+    when {
+        percent == null -> TextButton(onClick = onClick, enabled = enabled) { Text(label) }
+        percent < 0 -> CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(24.dp), strokeWidth = 2.dp)
+        else -> Text("$percent%", Modifier.padding(horizontal = 12.dp))
     }
 }
 
 @Composable
 fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val preferences = remember { context.getSharedPreferences("anime_store", Context.MODE_PRIVATE) }
     var url by remember { mutableStateOf(preferences.getString("url", null).orEmpty()) }
     var input by remember { mutableStateOf(url) }
@@ -215,18 +243,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
                             pkgName = extension.pkgName,
                             label = if (version == null) "Pasang" else if (outdated) "Perbarui" else "Terpasang",
                             enabled = outdated,
-                            onClick = {
-                                message = null
-                                scope.launch {
-                                    try {
-                                        install(context, extension)
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (e: Throwable) {
-                                        message = "Gagal memasang: ${e.message ?: e.javaClass.simpleName}"
-                                    }
-                                }
-                            },
+                            onClick = { install(context, extension) },
                         )
                     },
                 )

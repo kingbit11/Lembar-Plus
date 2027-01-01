@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Fixed
+- Leaving the screen no longer cancels an anime extension install, and the download shows its progress
 - Anime watch position is now saved every few seconds, not only on pause
 - Downloaded only mode now applies to anime episodes and playback, and ignores unfinished downloads
 - Anime saved by long press, from history or by migration now detect new episodes from the start
