@@ -178,7 +178,7 @@ private fun AnimeHistoryRow(
 
 /** Susunannya sama dengan baris pembaruan komik. */
 @Composable
-fun AnimeUpdateRow(anime: SavedAnime, episode: String, onOpen: () -> Unit) {
+fun AnimeUpdateRow(anime: SavedAnime, episode: String, unread: Boolean, onOpen: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -209,14 +209,16 @@ fun AnimeUpdateRow(anime: SavedAnime, episode: String, onOpen: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = MaterialSymbols.RoundedFilled.Circle,
-                    contentDescription = stringResource(MR.strings.unread),
-                    modifier = Modifier
-                        .height(8.dp)
-                        .padding(end = 4.dp),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                if (unread) {
+                    Icon(
+                        imageVector = MaterialSymbols.RoundedFilled.Circle,
+                        contentDescription = stringResource(MR.strings.unread),
+                        modifier = Modifier
+                            .height(8.dp)
+                            .padding(end = 4.dp),
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
                 Text(
                     text = episode,
                     maxLines = 1,

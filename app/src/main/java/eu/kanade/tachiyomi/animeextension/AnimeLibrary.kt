@@ -30,7 +30,9 @@ data class SavedAnime(
     }
 
     /** Kunci progres tonton dan unduhan satu episode. */
-    fun episodeKey(episode: SEpisode) = "$sourceId|$url|${episode.url}"
+    fun episodeKey(episode: SEpisode) = episodeKey(episode.url)
+
+    fun episodeKey(episodeUrl: String) = "$sourceId|$url|$episodeUrl"
 }
 
 /** Pustaka anime sederhana, disimpan di SharedPreferences. */

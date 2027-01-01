@@ -114,6 +114,8 @@ data class AnimeUpdate(
     val anime: SavedAnime,
     val episodes: List<String>,
     val foundAt: Long = 0,
+    // Alamat tiap episode, sejajar dengan [episodes]; kosong pada catatan lama
+    val urls: List<String> = emptyList(),
 )
 
 object AnimeUpdates {
@@ -136,12 +138,13 @@ object AnimeUpdates {
         if (episodes.isEmpty()) return
         val key = "known|${anime.sourceId}|${anime.url}"
         val known = preferences(context).getStringSet(key, null)
-        val fresh = if (known == null) emptyList() else episodes.filter { it.url !in known }.map { it.name }
+        val fresh = if (known == null) emptyList() else episodes.filter { it.url !in known }
         preferences(context).edit().putStringSet(key, episodes.map { it.url }.toSet()).apply()
         if (fresh.isEmpty()) return
 
         // Satu catatan per pemeriksaan, supaya tanggalnya tidak ikut bergeser
-        val all = (listOf(AnimeUpdate(anime, fresh, System.currentTimeMillis())) + read(context)).take(100)
+        val update = AnimeUpdate(anime, fresh.map { it.name }, System.currentTimeMillis(), fresh.map { it.url })
+        val all = (listOf(update) + read(context)).take(100)
         preferences(context).edit().putString("entries", Json.encodeToString(all)).apply()
         version++
     }
@@ -195,8 +198,11 @@ fun AnimeUpdatesTab(
         updates.groupBy { localDateOf(it.foundAt, timeZone) }.forEach { (date, group) ->
             item { DateHeader(date) }
             group.forEach { update ->
-                items(update.episodes) { episode ->
-                    AnimeUpdateRow(update.anime, episode) { onOpen(update.anime) }
+                items(update.episodes.withIndex().toList()) { (index, episode) ->
+                    // Catatan lama tidak menyimpan alamat, jadi titiknya tetap ditampilkan
+                    val url = update.urls.getOrNull(index)
+                    val watched = url != null && WatchProgress.read(context, update.anime.episodeKey(url)) < 0
+                    AnimeUpdateRow(update.anime, episode, unread = !watched) { onOpen(update.anime) }
                 }
             }
         }
