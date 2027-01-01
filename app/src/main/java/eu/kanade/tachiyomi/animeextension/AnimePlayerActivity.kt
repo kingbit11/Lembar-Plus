@@ -11,15 +11,20 @@ import kotlin.math.abs
 import eu.kanade.tachiyomi.animesource.model.TimeStamp
 import android.widget.LinearLayout
 import android.util.Rational
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.app.PictureInPictureParams
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
-import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
@@ -29,6 +34,7 @@ import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.isVisible
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.AudioAttributes
@@ -43,6 +49,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.model.ChapterType
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
@@ -94,6 +101,13 @@ private class PlayerRequest(val queue: PlayQueue, val video: Video, val label: S
 
 private const val STATE_KEY = "anime_player"
 
+// Lama tombol "Lewati intro" muncul sendiri
+private const val PROMPT_MS = 5_000L
+
+// Tanpa data intro, tombolnya ditawarkan di awal episode dan tetap ada di kontrol selama menit-menit pertama
+private const val GUESS_PROMPT_BEFORE_MS = 15_000L
+private val guessedIntro = TimeStamp(0.0, 300.0, "Intro", ChapterType.Opening)
+
 @Serializable
 internal class SavedEpisode(
     val url: String,
@@ -133,7 +147,14 @@ class AnimePlayerActivity :
     private var http: OkHttpDataSource.Factory? = null
     private var queue: PlayQueue? = null
     private var playerView: PlayerView? = null
-    private var timestamps = emptyList<TimeStamp>()
+    // Kosong kalau ekstensinya tidak memberi waktu intro
+    private var intros = emptyList<TimeStamp>()
+    private var promptedIntro: TimeStamp? = null
+    private var promptedFrom = 0L
+    private var controlsShown = false
+    private var skipButton: TextView? = null
+    private var previousButton: TextView? = null
+    private var nextButton: TextView? = null
     private var label = ""
     private var switching = false
     private var session: MediaSession? = null
@@ -209,32 +230,14 @@ class AnimePlayerActivity :
         // Tombol headset dan kontrol Picture-in-Picture. ID unik karena pemutar lama bisa belum ditutup
         session = MediaSession.Builder(this, exo).setId("anime-${System.nanoTime()}").build()
 
-        val bar = LinearLayout(this)
-        bar.visibility = View.GONE
-        fun button(text: String, action: () -> Unit) = Button(this).also {
-            it.text = text
-            it.setOnClickListener { action() }
-            bar.addView(it)
-        }
-        val previous = button("Sebelumnya") { queue?.previousIndex()?.let { load(it) } }
-        button("Lewati intro") { skipIntro() }
-        button("Server") { chooseServer() }
-        val next = button("Berikutnya") { queue?.nextIndex()?.let { load(it) } }
-        fun autoText() = if (settings.getBoolean("autoplay", true)) "Otomatis: ya" else "Otomatis: tidak"
-        lateinit var auto: Button
-        auto = button(autoText()) {
-            settings.edit().putBoolean("autoplay", !settings.getBoolean("autoplay", true)).apply()
-            auto.text = autoText()
-        }
-
         val view = PlayerView(this)
         view.setControllerVisibilityListener(
             PlayerView.ControllerVisibilityListener { visibility ->
-                bar.visibility = visibility
-                previous.visibility = if (queue?.previousIndex() == null) View.GONE else View.VISIBLE
-                next.visibility = if (queue?.nextIndex() == null) View.GONE else View.VISIBLE
+                controlsShown = visibility == View.VISIBLE
+                updateSkipButton()
             },
         )
+        addEpisodeButtons(view)
         view.player = exo
         playerView = view
         running = this
@@ -243,15 +246,9 @@ class AnimePlayerActivity :
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
         addGestures(view)
 
-        val corner = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.END,
-        )
-        corner.setMargins(0, 48, 48, 0)
         val root = FrameLayout(this)
         root.addView(view)
-        root.addView(bar, corner)
+        addSkipButton(root)
         setContentView(root)
         WindowCompat.getInsetsController(window, root).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -271,6 +268,13 @@ class AnimePlayerActivity :
             },
         )
 
+        lifecycleScope.launch {
+            while (true) {
+                delay(500)
+                updateSkipButton()
+            }
+        }
+
         // Disimpan berkala juga, supaya posisi tidak hilang kalau aplikasi crash saat memutar
         lifecycleScope.launch {
             while (true) {
@@ -278,6 +282,91 @@ class AnimePlayerActivity :
                 if (exo.isPlaying) saveProgress()
             }
         }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun textButton(caption: String, fill: Int, border: Int = Color.TRANSPARENT) = TextView(this).apply {
+        text = caption
+        textSize = 13f
+        setTextColor(Color.WHITE)
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        gravity = Gravity.CENTER
+        setPadding(dp(14), 0, dp(14), 0)
+        val shape = GradientDrawable().apply {
+            cornerRadius = dp(20).toFloat()
+            setColor(fill)
+            setStroke(dp(1), border)
+        }
+        val mask = GradientDrawable().apply {
+            cornerRadius = dp(20).toFloat()
+            setColor(Color.WHITE)
+        }
+        background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), shape, mask)
+        isFocusable = true
+    }
+
+    // Menumpang di bilah bawah pemutar, di sebelah tombol subtitle, dan ikut tersembunyi bersamanya
+    private fun addEpisodeButtons(view: PlayerView) {
+        val row = LinearLayout(this)
+        fun button(caption: String, action: () -> Unit) = textButton(caption, Color.TRANSPARENT).also {
+            it.setOnClickListener {
+                action()
+                view.showController() // hitungan sembunyi otomatis diulang
+            }
+            row.addView(it, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)))
+        }
+        previousButton = button("Sebelumnya") { queue?.previousIndex()?.let { load(it) } }
+        button("Server") { chooseServer() }
+        nextButton = button("Berikutnya") { queue?.nextIndex()?.let { load(it) } }
+        fun autoText() = if (settings.getBoolean("autoplay", true)) "Otomatis: ya" else "Otomatis: tidak"
+        lateinit var auto: TextView
+        auto = button(autoText()) {
+            settings.edit().putBoolean("autoplay", !settings.getBoolean("autoplay", true)).apply()
+            auto.text = autoText()
+        }
+        view.findViewById<LinearLayout>(androidx.media3.ui.R.id.exo_basic_controls).addView(row, 0)
+    }
+
+    private fun showEpisodeButtons() {
+        previousButton?.isVisible = queue?.previousIndex() != null
+        nextButton?.isVisible = queue?.nextIndex() != null
+    }
+
+    private fun addSkipButton(root: FrameLayout) {
+        val button = textButton("Lewati intro", fill = 0x99000000.toInt(), border = 0x66FFFFFF)
+        button.setOnClickListener { skipIntro() }
+        button.isVisible = false
+        val corner = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            dp(40),
+            Gravity.BOTTOM or Gravity.END,
+        )
+        corner.setMargins(0, 0, dp(24), dp(32))
+        root.addView(button, corner)
+        skipButton = button
+    }
+
+    private fun updateSkipButton() {
+        val exo = player ?: return
+        val button = skipButton ?: return
+        val position = exo.currentPosition
+        val found = intros
+        val intro = when {
+            found.isEmpty() -> guessedIntro.takeIf { position in it }
+            else -> found.firstOrNull { position in it }
+        }
+        if (intro != promptedIntro) {
+            promptedIntro = intro
+            promptedFrom = position
+        }
+        // Tebakan tidak muncul sendiri saat lanjut tonton di tengah episode
+        val prompting = position - promptedFrom < PROMPT_MS &&
+            (intro !== guessedIntro || promptedFrom < GUESS_PROMPT_BEFORE_MS)
+        val playable = exo.playbackState == Player.STATE_BUFFERING || exo.playbackState == Player.STATE_READY
+        button.isVisible = intro != null && (prompting || controlsShown) && playable && !isInPictureInPictureMode
+        // Naik di atas bilah waktu selagi kontrol tampil
+        button.translationY = if (controlsShown) -dp(76).toFloat() else 0f
     }
 
     // Geser tegak: kiri untuk kecerahan, kanan untuk volume
@@ -331,7 +420,9 @@ class AnimePlayerActivity :
         val exo = player ?: return
         val current = queue ?: return
         label = videoLabel
-        timestamps = video.timestamps
+        intros = video.timestamps.filter { it.isIntro() }
+        promptedIntro = null
+        showEpisodeButtons()
         val headers = video.headers ?: (current.source as? AnimeHttpSource)?.headers
         http?.setDefaultRequestProperties(headers?.toMap().orEmpty())
 
@@ -439,12 +530,13 @@ class AnimePlayerActivity :
         }
     }
 
-    // Pakai waktu intro dari ekstensi kalau ada, selain itu maju 85 detik
+    // Ke akhir intro kalau waktunya diketahui, selain itu maju 85 detik
     private fun skipIntro() {
         val exo = player ?: return
         val now = exo.currentPosition
-        val end = timestamps.firstOrNull { now >= it.start * 1000 && now < it.end * 1000 }?.end
+        val end = intros.firstOrNull { now in it }?.end
         exo.seekTo(end?.let { (it * 1000).toLong() } ?: (now + 85_000))
+        updateSkipButton()
     }
 
     private fun countdown() {
@@ -480,6 +572,7 @@ class AnimePlayerActivity :
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (isInPictureInPictureMode) playerView?.hideController()
         playerView?.useController = !isInPictureInPictureMode
+        updateSkipButton()
     }
 
     private fun saveProgress() {

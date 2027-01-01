@@ -25,6 +25,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Damaged anime data is no longer silently replaced with an empty list
 
 ### Changed
+- Anime player buttons moved to the bottom bar without the bright background, and “Lewati intro” shows on its own at the bottom right
 - Redesign Lembar with indigo and amber colors, card lists, a tiled More screen, grouped updates and five library recommendations ([@kingbit11](https://github.com/kingbit11))
 
 ### Added
