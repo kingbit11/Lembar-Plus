@@ -1,0 +1,306 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 612df18..f366951 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -25,6 +25,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ - Damaged anime data is no longer silently replaced with an empty list
+ 
+ ### Changed
++- Double-tap the anime player to skip 10 seconds, hold it for 2x speed, play directly from “Lanjut tonton”, and keep checking for new episodes after leaving the tab
+ - Select several anime episodes to mark them watched or unwatched, see new-episode counts in the anime library, and stop slow video servers after 90 seconds
+ - Anime player buttons moved to the bottom bar without the bright background, and “Lewati intro” shows on its own at the bottom right
+ - Redesign Lembar with indigo and amber colors, card lists, a tiled More screen, grouped updates and five library recommendations ([@kingbit11](https://github.com/kingbit11))
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+index a1b2971..05cf832 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+@@ -102,6 +102,8 @@ fun AnimeDetail(
+     onOpenSeason: (SAnime) -> Unit,
+     onBack: () -> Unit,
+     onSearch: (String) -> Unit,
++    autoPlay: String? = null,
++    onAutoPlayed: () -> Unit = {},
+ ) {
+     var detail by remember { mutableStateOf<Detail?>(null) }
+     var error by remember { mutableStateOf<String?>(null) }
+@@ -422,6 +424,12 @@ fun AnimeDetail(
+         }
+     }
+ 
++    LaunchedEffect(detail, autoPlay) {
++        if (detail == null || autoPlay == null) return@LaunchedEffect
++        onAutoPlayed()
++        order.firstOrNull { it.name == autoPlay }?.let { watch(it) }
++    }
++
+     opening?.let { episode ->
+         LaunchedEffect(episode) {
+             try {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+index cc0e53a..b5ef6e4 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+@@ -60,6 +60,9 @@ class AnimeBrowseViewModel : ViewModel() {
+     // Anime yang diketuk sebelum ekstensinya selesai dimuat
+     var waiting: SavedAnime? = null
+ 
++    // Alamat anime dan nama episode yang langsung diputar dari "Lanjut tonton"
++    var resume by mutableStateOf<Pair<String, String>?>(null)
++
+     // Ekstensi baru membaca pengaturannya setelah dibuat ulang
+     var sourceOutdated = false
+         private set
+@@ -254,7 +257,10 @@ fun AnimeExtensionsScreen() {
+                 }
+                 AnimeDownloads.episodes(context, saved).isNotEmpty() ->
+                     browse.openSaved(MissingAnimeSource(saved.sourceId), saved.toSAnime())
+-                else -> Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
++                else -> {
++                    browse.resume = null
++                    Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
++                }
+             }
+         }
+         LaunchedEffect(list) {
+@@ -274,6 +280,8 @@ fun AnimeExtensionsScreen() {
+                     anime,
+                     library,
+                     contentPadding,
++                    autoPlay = browse.resume?.takeIf { it.first == anime.url }?.second,
++                    onAutoPlayed = { browse.resume = null },
+                     onOpenSeason = { browse.stack.add(it) },
+                     onBack = browse::back,
+                     onSearch = {
+@@ -307,7 +315,10 @@ fun AnimeExtensionsScreen() {
+             }
+             browse.tab == 0 -> AnimeLibraryTab(contentPadding, library, list, openSaved, openSaved)
+             browse.tab == 1 -> AnimeUpdatesTab(contentPadding, library.entries, sources, openSaved)
+-            browse.tab == 2 -> AnimeHistoryTab(contentPadding, library, openSaved)
++            browse.tab == 2 -> AnimeHistoryTab(contentPadding, library, openSaved) {
++                browse.resume = it.anime.url to it.episodeName
++                openSaved(it.anime)
++            }
+             browse.tab == 3 -> Box(inner) {
+                 AnimeBrowseTab(
+                     extensions = list.orEmpty(),
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+index 5d3f970..2aeaf3e 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+@@ -1,5 +1,11 @@
+ package eu.kanade.tachiyomi.animeextension
+ 
++import kotlinx.coroutines.sync.withPermit
++import kotlinx.coroutines.sync.withLock
++import kotlinx.coroutines.sync.Semaphore
++import kotlinx.coroutines.sync.Mutex
++import kotlinx.coroutines.joinAll
++import java.util.concurrent.atomic.AtomicInteger
+ import androidx.compose.ui.res.painterResource
+ import android.content.Context
+ import androidx.compose.animation.graphics.res.animatedVectorResource
+@@ -131,6 +137,42 @@ object AnimeUpdates {
+     private fun preferences(context: Context) =
+         context.getSharedPreferences("anime_updates", Context.MODE_PRIVATE)
+ 
++    var checking by mutableStateOf(false)
++        private set
++    var result by mutableStateOf<String?>(null)
++        private set
++
++    /** Jalan di luar layar, jadi tidak batal saat pindah tab. */
++    fun checkAll(context: Context, library: List<SavedAnime>, sources: List<AnimeSource>) {
++        if (checking) return
++        checking = true
++        result = null
++        val app = context.applicationContext
++        scope.launch {
++            val limit = Semaphore(4)
++            val lock = Mutex()
++            val failed = AtomicInteger()
++            library.filterNot { it.seasons }.map { saved ->
++                launch {
++                    limit.withPermit {
++                        try {
++                            val source = checkNotNull(sources.firstOrNull { it.id == saved.sourceId })
++                            val episodes =
++                                source.getAnimeEpisodeUpdate(saved.toSAnime(), emptyList(), false, true).episodes
++                            lock.withLock { record(app, saved, episodes) }
++                        } catch (e: CancellationException) {
++                            throw e
++                        } catch (e: Throwable) {
++                            failed.incrementAndGet()
++                        }
++                    }
++                }
++            }.joinAll()
++            result = if (failed.get() > 0) "${failed.get()} anime gagal diperiksa" else "Selesai diperiksa"
++            checking = false
++        }
++    }
++
+     fun refresh() {
+         version++
+     }
+@@ -188,9 +230,8 @@ fun AnimeUpdatesTab(
+     onOpen: (SavedAnime) -> Unit,
+ ) {
+     val context = LocalContext.current
+-    val scope = rememberCoroutineScope()
+-    var busy by remember { mutableStateOf(false) }
+-    var message by remember { mutableStateOf<String?>(null) }
++    val busy = AnimeUpdates.checking
++    val message = AnimeUpdates.result
+     val updates = AnimeUpdates.read(context)
+     val timeZone = context.appGraph.timeZoneContext.currentTimeZone()
+ 
+@@ -199,31 +240,10 @@ fun AnimeUpdatesTab(
+             Button(
+                 enabled = !busy && library.isNotEmpty(),
+                 modifier = Modifier.padding(horizontal = 12.dp),
+-                onClick = {
+-                    busy = true
+-                    message = null
+-                    scope.launch {
+-                        var failed = 0
+-                        library.filterNot { it.seasons }.forEach { saved ->
+-                            try {
+-                                val source = checkNotNull(sources.firstOrNull { it.id == saved.sourceId })
+-                                val episodes = withContext(Dispatchers.IO) {
+-                                    source.getAnimeEpisodeUpdate(saved.toSAnime(), emptyList(), false, true).episodes
+-                                }
+-                                AnimeUpdates.record(context, saved, episodes)
+-                            } catch (e: CancellationException) {
+-                                throw e
+-                            } catch (e: Throwable) {
+-                                failed++
+-                            }
+-                        }
+-                        message = if (failed > 0) "$failed anime gagal diperiksa" else "Selesai diperiksa"
+-                        busy = false
+-                    }
+-                },
++                onClick = { AnimeUpdates.checkAll(context, library, sources) },
+             ) { Text(if (busy) "Memeriksa…" else "Periksa pembaruan") }
+         }
+-        message?.let { item { Text(it, Modifier.padding(16.dp)) } }
++        message?.let { text -> item { Text(text, Modifier.padding(16.dp)) } }
+         if (updates.isEmpty()) item { Text("Belum ada episode baru", Modifier.padding(16.dp)) }
+         updates.groupBy { localDateOf(it.foundAt, timeZone) }.forEach { (date, group) ->
+             item { DateHeader(date) }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+index 71677c1..e6d6c0b 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+@@ -404,13 +404,32 @@ class AnimePlayerActivity :
+         }
+     }
+ 
+-    // Geser tegak: kiri untuk kecerahan, kanan untuk volume
++    // Geser tegak: kiri kecerahan, kanan volume. Ketuk dua kali: lompat 10 detik. Tahan: 2x
+     private fun addGestures(view: PlayerView) {
+         val audio = getSystemService(AudioManager::class.java)
+         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+         var dragging = false
+         var left = false
+         var start = 0f
++        var speedBeforeHold: Float? = null
++        val hint = android.widget.TextView(this).apply {
++            setTextColor(android.graphics.Color.WHITE)
++            textSize = 18f
++            setShadowLayer(8f, 0f, 0f, android.graphics.Color.BLACK)
++            visibility = View.GONE
++        }
++        val top = FrameLayout.LayoutParams(
++            FrameLayout.LayoutParams.WRAP_CONTENT,
++            FrameLayout.LayoutParams.WRAP_CONTENT,
++            android.view.Gravity.CENTER_HORIZONTAL,
++        ).apply { topMargin = dp(48) }
++        view.overlayFrameLayout?.addView(hint, top)
++        val hideHint = Runnable { hint.visibility = View.GONE }
++        fun showHint(text: String) {
++            hint.removeCallbacks(hideHint)
++            hint.text = text
++            hint.visibility = View.VISIBLE
++        }
+         val detector = GestureDetector(
+             this,
+             object : GestureDetector.SimpleOnGestureListener() {
+@@ -425,6 +444,32 @@ class AnimePlayerActivity :
+                     return true
+                 }
+ 
++                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
++                    view.performClick()
++                    return true
++                }
++
++                override fun onDoubleTap(e: MotionEvent): Boolean {
++                    val exo = player ?: return false
++                    if (e.x < view.width / 2) {
++                        exo.seekBack()
++                        showHint("−10 detik")
++                    } else {
++                        exo.seekForward()
++                        showHint("+10 detik")
++                    }
++                    hint.postDelayed(hideHint, 700)
++                    return true
++                }
++
++                override fun onLongPress(e: MotionEvent) {
++                    val exo = player ?: return
++                    if (!exo.isPlaying) return
++                    speedBeforeHold = exo.playbackParameters.speed
++                    exo.setPlaybackSpeed(2f)
++                    showHint("2x")
++                }
++
+                 override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                     val down = e1 ?: return false
+                     // Tepi atas dan bawah disisakan untuk gestur sistem
+@@ -444,8 +489,15 @@ class AnimePlayerActivity :
+         )
+         view.setOnTouchListener { _, event ->
+             detector.onTouchEvent(event)
+-            if (dragging) view.isPressed = false
+-            dragging
++            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
++                speedBeforeHold?.let {
++                    player?.setPlaybackSpeed(it)
++                    speedBeforeHold = null
++                    hint.visibility = View.GONE
++                }
++            }
++            // Ketukan diurus detektor, agar ketuk dua kali tidak ikut memunculkan kontrol
++            true
+         }
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeTimeline.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeTimeline.kt
+index 90eba8f..3d9d133 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeTimeline.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeTimeline.kt
+@@ -61,7 +61,12 @@ private fun coverOf(anime: SavedAnime) =
+     MangaCoverData(anime.url.hashCode().toLong(), anime.sourceId, false, anime.cover, null)
+ 
+ @Composable
+-fun AnimeHistoryTab(contentPadding: PaddingValues, library: AnimeLibrary, onOpen: (SavedAnime) -> Unit) {
++fun AnimeHistoryTab(
++    contentPadding: PaddingValues,
++    library: AnimeLibrary,
++    onOpen: (SavedAnime) -> Unit,
++    onResume: (HistoryEntry) -> Unit,
++) {
+     val context = LocalContext.current
+     val locale = LocalLocale.current
+     val is24HourSystem = rememberIs24HourSystem()
+@@ -81,7 +86,7 @@ fun AnimeHistoryTab(contentPadding: PaddingValues, library: AnimeLibrary, onOpen
+                     title = latest.anime.title,
+                     subtitle = latest.episodeName,
+                     cover = coverOf(latest.anime),
+-                    onClick = { onOpen(latest.anime) },
++                    onClick = { onResume(latest) },
+                 )
+             }
+         }
