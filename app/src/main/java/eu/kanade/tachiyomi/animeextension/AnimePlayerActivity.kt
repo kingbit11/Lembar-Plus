@@ -2,6 +2,11 @@ package eu.kanade.tachiyomi.animeextension
 
 import mihon.app.di.appGraph
 import android.content.Context
+import android.media.AudioManager
+import android.view.GestureDetector
+import android.view.MotionEvent
+import androidx.media3.session.MediaSession
+import kotlin.math.abs
 import eu.kanade.tachiyomi.animesource.model.TimeStamp
 import android.widget.LinearLayout
 import android.util.Rational
@@ -123,6 +128,8 @@ class AnimePlayerActivity :
     private var timestamps = emptyList<TimeStamp>()
     private var label = ""
     private var switching = false
+    private var session: MediaSession? = null
+    private val settings get() = getSharedPreferences("anime_player", MODE_PRIVATE)
 
     init {
         // Kunci aplikasi dan layar aman
@@ -185,6 +192,8 @@ class AnimePlayerActivity :
             .setHandleAudioBecomingNoisy(true)
             .build()
         player = exo
+        // Tombol headset dan kontrol Picture-in-Picture. ID unik karena pemutar lama bisa belum ditutup
+        session = MediaSession.Builder(this, exo).setId("anime-${System.nanoTime()}").build()
 
         val bar = LinearLayout(this)
         bar.visibility = View.GONE
@@ -197,6 +206,12 @@ class AnimePlayerActivity :
         button("Lewati intro") { skipIntro() }
         button("Server") { chooseServer() }
         val next = button("Berikutnya") { queue?.nextIndex()?.let { load(it) } }
+        fun autoText() = if (settings.getBoolean("autoplay", true)) "Otomatis: ya" else "Otomatis: tidak"
+        lateinit var auto: Button
+        auto = button(autoText()) {
+            settings.edit().putBoolean("autoplay", !settings.getBoolean("autoplay", true)).apply()
+            auto.text = autoText()
+        }
 
         val view = PlayerView(this)
         view.setControllerVisibilityListener(
@@ -212,6 +227,7 @@ class AnimePlayerActivity :
         view.keepScreenOn = true
         view.setShowSubtitleButton(true)
         view.setShowBuffering(PlayerView.SHOW_BUFFERING_ALWAYS)
+        addGestures(view)
 
         val corner = FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -247,6 +263,51 @@ class AnimePlayerActivity :
                 delay(5_000)
                 if (exo.isPlaying) saveProgress()
             }
+        }
+    }
+
+    // Geser tegak: kiri untuk kecerahan, kanan untuk volume
+    private fun addGestures(view: PlayerView) {
+        val audio = getSystemService(AudioManager::class.java)
+        val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        var dragging = false
+        var left = false
+        var start = 0f
+        val detector = GestureDetector(
+            this,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent): Boolean {
+                    dragging = false
+                    left = e.x < view.width / 2
+                    start = if (left) {
+                        window.attributes.screenBrightness.takeIf { it >= 0 } ?: 0.5f
+                    } else {
+                        audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+                    }
+                    return true
+                }
+
+                override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                    val down = e1 ?: return false
+                    // Tepi atas dan bawah disisakan untuk gestur sistem
+                    if (down.y < view.height / 10 || down.y > view.height * 9 / 10) return false
+                    if (!dragging && abs(e2.y - down.y) < abs(e2.x - down.x)) return false
+                    dragging = true
+                    val value = (start + (down.y - e2.y) / view.height).coerceIn(0f, 1f)
+                    if (left) {
+                        window.attributes = window.attributes.apply { screenBrightness = value.coerceAtLeast(0.01f) }
+                    } else {
+                        val volume = (value * max + 0.5f).toInt()
+                        audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, AudioManager.FLAG_SHOW_UI)
+                    }
+                    return true
+                }
+            },
+        )
+        view.setOnTouchListener { _, event ->
+            detector.onTouchEvent(event)
+            if (dragging) view.isPressed = false
+            dragging
         }
     }
 
@@ -373,6 +434,7 @@ class AnimePlayerActivity :
     private fun countdown() {
         saveProgress()
         val next = queue?.nextIndex() ?: return
+        if (!settings.getBoolean("autoplay", true)) return
         if (isInPictureInPictureMode) return load(next)
         val box = dialog().setTitle("Episode berikutnya")
             .setMessage("Diputar dalam 5 detik")
@@ -431,6 +493,7 @@ class AnimePlayerActivity :
     }
 
     override fun onDestroy() {
+        session?.release()
         player?.release()
         player = null
         if (running === this) running = null
