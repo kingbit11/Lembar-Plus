@@ -84,29 +84,40 @@ suspend fun loadVideos(source: AnimeSource, episode: SEpisode): List<VideoOption
     return videos
 }
 
-private suspend fun firstResolved(
+private suspend fun tryResolve(
     source: AnimeSource,
     options: List<VideoOption>,
     accept: (Video) -> Boolean,
-): Pair<Video, String>? {
+): Pair<Pair<Video, String>?, Throwable?> {
+    var failure: Throwable? = null
     for (option in options) {
         val video = try {
             resolveVideo(source, option.video)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
+            failure = e
             continue
         }
-        if (accept(video)) return video to option.label
+        if (accept(video)) return (video to option.label) to null
     }
-    return null
+    return null to failure
 }
 
-/** Pakai server yang menjawab paling dulu; semua server baru ditunggu kalau itu gagal. */
+/**
+ * Pakai server yang menjawab paling dulu; semua server baru ditunggu kalau itu gagal.
+ * null berarti videonya ada tetapi semuanya ditolak [accept]. Kegagalan lain dilempar apa adanya.
+ */
 suspend fun fastVideo(source: AnimeSource, episode: SEpisode, accept: (Video) -> Boolean): Pair<Video, String>? {
     val first = cached(source, episode)
         ?: videoFlow(source, episode).firstOrNull { it.isNotEmpty() }.orEmpty()
-    return firstResolved(source, first, accept) ?: firstResolved(source, loadVideos(source, episode), accept)
+    check(first.isNotEmpty()) { "Sumber tidak memberikan video untuk episode ini" }
+    tryResolve(source, first, accept).first?.let { return it }
+
+    val (found, failure) = tryResolve(source, loadVideos(source, episode), accept)
+    if (found != null) return found
+    failure?.let { throw it }
+    return null
 }
 
 fun Video.isDirectFile(): Boolean =

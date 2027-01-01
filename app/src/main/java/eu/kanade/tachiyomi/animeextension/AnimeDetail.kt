@@ -95,6 +95,7 @@ fun AnimeDetail(
     var retry by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<SEpisode?>(null) }
     var opening by remember { mutableStateOf<SEpisode?>(null) }
+    var failed by remember { mutableStateOf<Pair<SEpisode, String>?>(null) }
     val tick = rememberDownloadTick()
     val context = LocalContext.current
     val entry = SavedAnime(
@@ -297,12 +298,12 @@ fun AnimeDetail(
         LaunchedEffect(episode) {
             try {
                 val (video, label) = fastVideo(source, episode) { !it.usesHttpServer() }
-                    ?: throw IllegalStateException("Tidak ada video yang bisa diputar")
+                    ?: throw IllegalStateException("Video ini butuh server lokal, belum didukung")
                 AnimePlayerActivity.start(context, PlayQueue(source, entry, order, order.indexOf(episode)), video, label)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                toast("Gagal: ${e.readable()}")
+                failed = episode to "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
             }
             opening = null
         }
@@ -311,6 +312,24 @@ fun AnimeDetail(
             title = { Text(episode.name) },
             text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
             confirmButton = { TextButton(onClick = { opening = null }) { Text("Batal") } },
+        )
+    }
+
+    // Dialog, bukan toast, supaya penyebabnya bisa dibaca penuh dan di-screenshot
+    failed?.let { (episode, reason) ->
+        AlertDialog(
+            onDismissRequest = { failed = null },
+            title = { Text("Video gagal dimuat") },
+            text = { Text(reason) },
+            confirmButton = { TextButton(onClick = { failed = null }) { Text("Tutup") } },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        failed = null
+                        playing = episode
+                    },
+                ) { Text("Pilih server") }
+            },
         )
     }
 

@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.rounded.Download
 import mihon.icons.materialsymbols.rounded.Eyeglasses2
@@ -101,29 +102,6 @@ fun AnimeNavigationBar(selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-private fun AnimeRow(anime: SavedAnime, info: String, onClick: () -> Unit) {
-    Surface(
-        onClick = onClick,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        ListItem(
-            headlineContent = { Text(anime.title) },
-            supportingContent = { Text(info) },
-            leadingContent = {
-                AsyncImage(
-                    model = anime.cover,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.width(48.dp).aspectRatio(2f / 3f),
-                )
-            },
-        )
-    }
-}
-
-@Composable
 fun AnimeLibraryTab(contentPadding: PaddingValues, entries: List<SavedAnime>, onOpen: (SavedAnime) -> Unit) {
     if (entries.isEmpty()) {
         Text("Pustaka kosong. Simpan anime dari tab Jelajahi.", Modifier.padding(contentPadding).padding(16.dp))
@@ -147,17 +125,12 @@ fun AnimeLibraryTab(contentPadding: PaddingValues, entries: List<SavedAnime>, on
     }
 }
 
-@Composable
-fun AnimeHistoryTab(contentPadding: PaddingValues, onOpen: (SavedAnime) -> Unit) {
-    val history = WatchHistory.read(LocalContext.current)
-    LazyColumn(contentPadding = contentPadding) {
-        if (history.isEmpty()) item { Text("Belum ada riwayat tonton", Modifier.padding(16.dp)) }
-        items(history) { entry -> AnimeRow(entry.anime, entry.episodeName) { onOpen(entry.anime) } }
-    }
-}
-
 @Serializable
-data class AnimeUpdate(val anime: SavedAnime, val episodes: List<String>)
+data class AnimeUpdate(
+    val anime: SavedAnime,
+    val episodes: List<String>,
+    val foundAt: Long = 0,
+)
 
 object AnimeUpdates {
     private var version by mutableIntStateOf(0)
@@ -181,11 +154,8 @@ object AnimeUpdates {
         preferences(context).edit().putStringSet(key, episodes.map { it.url }.toSet()).apply()
         if (fresh.isEmpty()) return
 
-        val (same, others) = read(context).partition {
-            it.anime.sourceId == anime.sourceId && it.anime.url == anime.url
-        }
-        val entry = AnimeUpdate(anime, (fresh + same.flatMap { it.episodes }).take(20))
-        val all = (listOf(entry) + others).take(30)
+        // Satu catatan per pemeriksaan, supaya tanggalnya tidak ikut bergeser
+        val all = (listOf(AnimeUpdate(anime, fresh, System.currentTimeMillis())) + read(context)).take(100)
         preferences(context).edit().putString("entries", Json.encodeToString(all)).apply()
         version++
     }
@@ -203,6 +173,7 @@ fun AnimeUpdatesTab(
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val updates = AnimeUpdates.read(context)
+    val timeZone = context.appGraph.timeZoneContext.currentTimeZone()
 
     LazyColumn(contentPadding = contentPadding) {
         item {
@@ -235,9 +206,13 @@ fun AnimeUpdatesTab(
         }
         message?.let { item { Text(it, Modifier.padding(16.dp)) } }
         if (updates.isEmpty()) item { Text("Belum ada episode baru", Modifier.padding(16.dp)) }
-        items(updates) { update ->
-            val info = "${update.episodes.size} episode baru • ${update.episodes.first()}"
-            AnimeRow(update.anime, info) { onOpen(update.anime) }
+        updates.groupBy { localDateOf(it.foundAt, timeZone) }.forEach { (date, group) ->
+            item { DateHeader(date) }
+            group.forEach { update ->
+                items(update.episodes) { episode ->
+                    AnimeUpdateRow(update.anime, episode) { onOpen(update.anime) }
+                }
+            }
         }
     }
 }

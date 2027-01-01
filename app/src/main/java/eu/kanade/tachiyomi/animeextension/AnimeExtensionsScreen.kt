@@ -191,7 +191,7 @@ fun AnimeExtensionsScreen() {
             source != null -> AnimeSourceBrowse(source, browse, library)
             browse.tab == 0 -> AnimeLibraryTab(contentPadding, library.entries, openSaved)
             browse.tab == 1 -> AnimeUpdatesTab(contentPadding, library.entries, sources, openSaved)
-            browse.tab == 2 -> AnimeHistoryTab(contentPadding, openSaved)
+            browse.tab == 2 -> AnimeHistoryTab(contentPadding, library, openSaved)
             browse.tab == 4 -> AnimeMoreTab(
                 contentPadding,
                 saved = library.entries.size,

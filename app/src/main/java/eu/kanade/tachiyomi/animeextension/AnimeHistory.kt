@@ -10,9 +10,13 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 @Serializable
-data class HistoryEntry(val anime: SavedAnime, val episodeName: String)
+data class HistoryEntry(
+    val anime: SavedAnime,
+    val episodeName: String,
+    val watchedAt: Long = 0,
+)
 
-/** 10 anime yang terakhir ditonton, terbaru di atas. */
+/** 100 anime yang terakhir ditonton, terbaru di atas. */
 object WatchHistory {
     private var version by mutableIntStateOf(0)
 
@@ -30,8 +34,10 @@ object WatchHistory {
         val others = read(context).filterNot {
             it.anime.sourceId == entry.anime.sourceId && it.anime.url == entry.anime.url
         }
-        write(context, (listOf(entry) + others).take(10))
+        write(context, (listOf(entry) + others).take(100))
     }
+
+    fun remove(context: Context, entry: HistoryEntry) = write(context, read(context) - entry)
 
     fun clear(context: Context) = write(context, emptyList())
 
@@ -51,7 +57,7 @@ data class PlayQueue(
     val episode get() = episodes[index]
     val title get() = "${anime.title} - ${episode.name}"
     val progressKey get() = "${anime.sourceId}|${anime.url}|${episode.url}"
-    val historyEntry get() = HistoryEntry(anime, episode.name)
+    val historyEntry get() = HistoryEntry(anime, episode.name, System.currentTimeMillis())
 
     fun nextIndex(): Int? {
         val number = episode.episode_number
