@@ -9,6 +9,21 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      # Kunci yang sama di setiap build, supaya APK baru bisa menimpa yang lama
+      - name: Siapkan kunci tanda tangan
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Secret KEYSTORE_B64 belum dibuat"
+            exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -di > "$RUNNER_TEMP/lembar.jks"
+          if ! keytool -list -keystore "$RUNNER_TEMP/lembar.jks" -storepass lembarplus -alias lembar > /dev/null; then
+            echo "::error::Isi secret KEYSTORE_B64 rusak atau terpotong, salin ulang"
+            exit 1
+          fi
+          printf 'storeFile=%s\nstorePassword=lembarplus\nkeyAlias=lembar\nkeyPassword=lembarplus\n' "$RUNNER_TEMP/lembar.jks" > keystore.properties
       - run: chmod +x gradlew && ./gradlew assembleRelease
       - uses: actions/upload-artifact@v7
         with:

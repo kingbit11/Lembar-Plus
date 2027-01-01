@@ -11,7 +11,15 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.lastOrNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 
 data class VideoOption(val label: String, val video: Video)
 
@@ -27,31 +35,82 @@ private fun AnimeHttpSource.usesHosters(): Boolean {
     return false
 }
 
+private const val CACHE_MS = 5 * 60_000L
+private val videoCache = ConcurrentHashMap<String, Pair<Long, List<VideoOption>>>()
+
+private fun cached(source: AnimeSource, episode: SEpisode): List<VideoOption>? =
+    videoCache["${source.id}|${episode.url}"]
+        ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
+        ?.second
+
+/** Daftar video, dikirim bertahap setiap kali satu server selesai menjawab. */
 @Suppress("DEPRECATION")
-suspend fun loadVideos(source: AnimeSource, episode: SEpisode): List<VideoOption> = withContext(Dispatchers.IO) {
+private fun videoFlow(source: AnimeSource, episode: SEpisode): Flow<List<VideoOption>> = channelFlow {
     if (source !is AnimeHttpSource || !source.usesHosters()) {
         val videos = source.getVideoList(episode)
         val sorted = if (source is AnimeHttpSource) with(source) { videos.sortVideos() } else videos
-        return@withContext sorted.map { VideoOption(it.videoTitle, it) }.sortedByDescending { it.video.preferred }
+        send(sorted.map { VideoOption(it.videoTitle, it) }.sortedByDescending { it.video.preferred })
+        return@channelFlow
     }
 
-    var failure: Throwable? = null
     val hosters = with(source) { source.getHosterList(episode).sortHosters() }
-    val options = hosters.flatMap { hoster ->
-        try {
-            val videos = hoster.videoList ?: source.getVideoList(hoster)
-            val prefix = hoster.hosterName.takeUnless { it == Hoster.NO_HOSTER_LIST }?.let { "$it - " }.orEmpty()
-            with(source) { videos.sortVideos() }.map { VideoOption(prefix + it.videoTitle, it) }
+    val done = arrayOfNulls<List<VideoOption>>(hosters.size)
+    var failure: Throwable? = null
+    // Semua server ditanya bersamaan, bukan satu per satu
+    coroutineScope {
+        hosters.forEachIndexed { index, hoster ->
+            launch {
+                try {
+                    val videos = hoster.videoList ?: source.getVideoList(hoster)
+                    val prefix = hoster.hosterName.takeUnless { it == Hoster.NO_HOSTER_LIST }?.let { "$it - " }.orEmpty()
+                    done[index] = with(source) { videos.sortVideos() }.map { VideoOption(prefix + it.videoTitle, it) }
+                    send(done.filterNotNull().flatten().sortedByDescending { it.video.preferred })
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    failure = e
+                }
+            }
+        }
+    }
+    if (done.all { it.isNullOrEmpty() }) failure?.let { throw it }
+}.flowOn(Dispatchers.IO)
+
+/** Daftar lengkap dari semua server. */
+suspend fun loadVideos(source: AnimeSource, episode: SEpisode): List<VideoOption> {
+    cached(source, episode)?.let { return it }
+    val videos = videoFlow(source, episode).lastOrNull().orEmpty()
+    if (videos.isNotEmpty()) videoCache["${source.id}|${episode.url}"] = System.currentTimeMillis() to videos
+    return videos
+}
+
+private suspend fun firstResolved(
+    source: AnimeSource,
+    options: List<VideoOption>,
+    accept: (Video) -> Boolean,
+): Pair<Video, String>? {
+    for (option in options) {
+        val video = try {
+            resolveVideo(source, option.video)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            failure = e
-            emptyList()
+            continue
         }
+        if (accept(video)) return video to option.label
     }
-    if (options.isEmpty()) failure?.let { throw it }
-    options.sortedByDescending { it.video.preferred }
+    return null
 }
+
+/** Pakai server yang menjawab paling dulu; semua server baru ditunggu kalau itu gagal. */
+suspend fun fastVideo(source: AnimeSource, episode: SEpisode, accept: (Video) -> Boolean): Pair<Video, String>? {
+    val first = cached(source, episode)
+        ?: videoFlow(source, episode).firstOrNull { it.isNotEmpty() }.orEmpty()
+    return firstResolved(source, first, accept) ?: firstResolved(source, loadVideos(source, episode), accept)
+}
+
+fun Video.isDirectFile(): Boolean =
+    videoUrl.startsWith("http") && ".m3u8" !in videoUrl && ".mpd" !in videoUrl && !usesHttpServer()
 
 /** Melengkapi alamat video tepat sebelum diputar. */
 @Suppress("DEPRECATION")

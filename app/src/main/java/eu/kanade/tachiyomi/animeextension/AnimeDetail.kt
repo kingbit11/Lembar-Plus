@@ -94,7 +94,7 @@ fun AnimeDetail(
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var playing by remember { mutableStateOf<SEpisode?>(null) }
-    var downloading by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf<SEpisode?>(null) }
     val tick = rememberDownloadTick()
     val context = LocalContext.current
     val entry = SavedAnime(
@@ -224,7 +224,11 @@ fun AnimeDetail(
                     val position = WatchProgress.read(context, progressKey(source, anime, episode))
                     tick
                     val key = progressKey(source, anime, episode)
-                    val download = AnimeDownloads.find(context, key)?.let { AnimeDownloads.status(context, it.id) }
+                    val download = if (key in AnimeDownloads.pending) {
+                        Download.State.QUEUE to 0
+                    } else {
+                        AnimeDownloads.find(context, key)?.let { AnimeDownloads.status(context, it.id) }
+                    }
                     MangaChapterListItem(
                         title = episode.name,
                         date = episode.date_upload.takeIf { it > 0 }?.let { DateFormat.getDateInstance().format(Date(it)) },
@@ -240,12 +244,12 @@ fun AnimeDetail(
                         downloadProgressProvider = { download?.second ?: 0 },
                         chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
                         chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
-                        onLongClick = {},
+                        // Tekan lama untuk memilih server, kualitas, atau pemutar luar
+                        onLongClick = { playing = episode },
                         onClick = {
                             val local = AnimeDownloads.localUri(context, key)
                             if (local == null) {
-                                downloading = false
-                                playing = episode
+                                opening = episode
                             } else {
                                 val order = watchOrder(current.episodes)
                                 AnimePlayerActivity.start(
@@ -258,8 +262,7 @@ fun AnimeDetail(
                         },
                         onDownloadClick = { action ->
                             if (action == ChapterDownloadAction.START || action == ChapterDownloadAction.START_NOW) {
-                                downloading = true
-                                playing = episode
+                                AnimeDownloads.queue(context, source, episode, key, "${anime.title} - ${episode.name}")
                             } else {
                                 AnimeDownloads.remove(context, key)
                             }
@@ -281,10 +284,7 @@ fun AnimeDetail(
             ExtendedFloatingActionButton(
                 text = { Text("Mulai") },
                 icon = { Icon(MaterialSymbols.RoundedFilled.PlayArrow, contentDescription = null) },
-                onClick = {
-                    downloading = false
-                    playing = next
-                },
+                onClick = { opening = next },
                 modifier = Modifier.align(Alignment.BottomEnd)
                     .padding(16.dp)
                     .padding(bottom = contentPadding.calculateBottomPadding()),
@@ -292,14 +292,36 @@ fun AnimeDetail(
         }
     }
 
+    opening?.let { episode ->
+        val order = watchOrder(detail?.episodes.orEmpty())
+        LaunchedEffect(episode) {
+            try {
+                val (video, label) = fastVideo(source, episode) { !it.usesHttpServer() }
+                    ?: throw IllegalStateException("Tidak ada video yang bisa diputar")
+                AnimePlayerActivity.start(context, PlayQueue(source, entry, order, order.indexOf(episode)), video, label)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                toast("Gagal: ${e.readable()}")
+            }
+            opening = null
+        }
+        AlertDialog(
+            onDismissRequest = { opening = null },
+            title = { Text(episode.name) },
+            text = { LinearProgressIndicator(Modifier.fillMaxWidth()) },
+            confirmButton = { TextButton(onClick = { opening = null }) { Text("Batal") } },
+        )
+    }
+
     playing?.let { episode ->
         val order = watchOrder(detail?.episodes.orEmpty())
-        VideoDialog(PlayQueue(source, entry, order, order.indexOf(episode)), download = downloading, onDismiss = { playing = null })
+        VideoDialog(PlayQueue(source, entry, order, order.indexOf(episode)), onDismiss = { playing = null })
     }
 }
 
 @Composable
-private fun VideoDialog(queue: PlayQueue, download: Boolean, onDismiss: () -> Unit) {
+private fun VideoDialog(queue: PlayQueue, onDismiss: () -> Unit) {
     val source = queue.source
     val episode = queue.episode
     val title = queue.title
@@ -323,7 +345,7 @@ private fun VideoDialog(queue: PlayQueue, download: Boolean, onDismiss: () -> Un
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (download) "Unduh ${episode.name}" else episode.name) },
+        title = { Text(episode.name) },
         text = {
             Column {
                 message?.let { Text(it) }
@@ -338,10 +360,7 @@ private fun VideoDialog(queue: PlayQueue, download: Boolean, onDismiss: () -> Un
                                 scope.launch {
                                     try {
                                         val video = resolveVideo(source, option.video)
-                                        if (download) {
-                                            AnimeDownloads.enqueue(context, source, video, queue.progressKey, title)
-                                            onDismiss()
-                                        } else if (external) {
+                                        if (external) {
                                             playExternal(context, source, video, title)
                                             WatchHistory.add(context, queue.historyEntry)
                                         } else {
