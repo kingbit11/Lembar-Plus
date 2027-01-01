@@ -1,0 +1,193 @@
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+index f7b0386..698c5fe 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+@@ -67,6 +67,19 @@ import tachiyomi.presentation.core.util.secondaryItemAlpha
+ /** Ikon aplikasi ekstensi, sama seperti di daftar ekstensi komik. */
+ @Composable
+ fun AnimeExtensionIcon(pkgName: String?) {
++    // Plugin CloudStream bukan aplikasi terpasang; ikonnya dari alamat di toko
++    if (pkgName != null && pkgName.startsWith("cs:")) {
++        val fallback = painterResource(R.mipmap.ic_default_source)
++        AsyncImage(
++            model = CloudStreamPlugins.iconUrl(pkgName.removePrefix("cs:")),
++            contentDescription = null,
++            modifier = Modifier.size(48.dp),
++            placeholder = fallback,
++            error = fallback,
++            fallback = fallback,
++        )
++        return
++    }
+     val context = LocalContext.current
+     val icon = remember(pkgName) {
+         pkgName?.let {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamNetwork.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamNetwork.kt
+index 23e095d..fadc6ec 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamNetwork.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamNetwork.kt
+@@ -1,5 +1,9 @@
+ package eu.kanade.tachiyomi.animeextension
+ 
++import android.app.Application
++import android.os.Handler
++import android.os.Looper
++import android.widget.Toast
+ import com.lagradost.cloudstream3.network.CloudflareKiller
+ import eu.kanade.tachiyomi.network.NetworkHelper
+ import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
+@@ -70,6 +74,52 @@ object CloudStreamNetwork {
+             .build()
+     }
+ 
++    private val posterClients = ConcurrentHashMap<String, OkHttpClient>()
++    private val reported = ConcurrentHashMap<String, Boolean>()
++
++    /** Klien sampul: dicoba lagi dengan Referer situsnya, dan alasannya ditampilkan kalau tetap gagal. */
++    fun posterClient(site: String): OkHttpClient = posterClients.getOrPut(site) {
++        mediaClient.newBuilder()
++            // Paling luar, supaya header dari plugin tetap menimpa Referer di sini
++            .apply { interceptors().add(0, Interceptor { chain -> loadPoster(chain, site) }) }
++            .build()
++    }
++
++    /** Satu pesan per masalah, supaya penyebab sampul kosong bisa difoto. */
++    fun reportPoster(where: String, reason: String) {
++        if (reported.putIfAbsent("$where|$reason", true) != null) return
++        Handler(Looper.getMainLooper()).post {
++            val app = Injekt.get<Application>()
++            Toast.makeText(app, "Sampul gagal: $reason ($where)", Toast.LENGTH_LONG).show()
++        }
++    }
++
++    private fun loadPoster(chain: Interceptor.Chain, site: String): Response {
++        val request = chain.request()
++        val host = request.url.host
++        try {
++            var response = chain.proceed(request)
++            if (!isImage(response)) {
++                response.close()
++                val referer = "${site.trimEnd('/')}/"
++                response = chain.proceed(request.newBuilder().header("Referer", referer).build())
++            }
++            if (!isImage(response)) {
++                // Halaman penolakan kadang dikirim dengan kode 200
++                val reason = if (response.isSuccessful) "bukan gambar" else "HTTP ${response.code}"
++                reportPoster(host, reason)
++            }
++            return response
++        } catch (e: IOException) {
++            if (!chain.call().isCanceled()) reportPoster(host, e.message ?: e.javaClass.simpleName)
++            throw e
++        }
++    }
++
++    private fun isImage(response: Response): Boolean =
++        response.code == 304 ||
++            (response.isSuccessful && response.header("Content-Type")?.startsWith("text/") != true)
++
+     fun rememberPoster(url: String, headers: Map<String, String>?) {
+         if (!headers.isNullOrEmpty()) posterHeaders[url] = headers
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamPlugins.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamPlugins.kt
+index 2cfc7d7..10db299 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamPlugins.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamPlugins.kt
+@@ -1,6 +1,8 @@
+ package eu.kanade.tachiyomi.animeextension
+ 
++import android.app.Application
+ import android.content.Context
++import androidx.compose.runtime.mutableStateMapOf
+ import com.lagradost.api.setContext
+ import com.lagradost.cloudstream3.APIHolder
+ import com.lagradost.cloudstream3.app
+@@ -51,7 +53,7 @@ data class CsPlugin(
+             lang = json.optString("language"),
+             description = json.optString("description"),
+             nsfw = json.optJSONArray("tvTypes")?.toString()?.contains("\"NSFW\"") == true,
+-            iconUrl = json.optString("iconUrl").replace("%size%", "96"),
++            iconUrl = json.optString("iconUrl").replace("%size%", "96").replace("%exact_size%", "96"),
+         )
+     }
+ }
+@@ -66,6 +68,20 @@ object CloudStreamPlugins {
+ 
+     private val client get() = Injekt.get<NetworkHelper>().client
+ 
++    // Bisa diamati layar, supaya ikon muncul begitu toko selesai dimuat
++    private val icons = mutableStateMapOf<String, String>()
++
++    private fun iconPrefs() = Injekt.get<Application>().getSharedPreferences("cloudstream_icons", Context.MODE_PRIVATE)
++
++    /** Alamat ikon plugin dari toko yang terakhir dimuat. */
++    fun iconUrl(internalName: String): String? = icons[internalName] ?: iconPrefs().getString(internalName, null)
++
++    private fun rememberIcon(plugin: CsPlugin) {
++        if (!plugin.iconUrl.startsWith("http")) return
++        icons[plugin.internalName] = plugin.iconUrl
++        iconPrefs().edit().putString(plugin.internalName, plugin.iconUrl).apply()
++    }
++
+     private fun prefs(context: Context) = context.getSharedPreferences("cloudstream_plugins", Context.MODE_PRIVATE)
+ 
+     private fun file(context: Context, plugin: CsPlugin): File {
+@@ -93,6 +109,7 @@ object CloudStreamPlugins {
+                 // Status 0 berarti pembuatnya menandai plugin sedang mati
+                 .filter { it.optInt("status", 1) != 0 }
+                 .map { CsPlugin.from(it) }
++                .onEach { rememberIcon(it) }
+         }
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt
+index 297c543..26aca15 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt
+@@ -98,6 +98,9 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
+         it.url = url
+         it.title = name
+         it.thumbnail_url = poster(posterUrl, posterHeaders)
++        if (it.thumbnail_url == null) {
++            CloudStreamNetwork.reportPoster(api.name, "plugin tidak memberi alamat sampul")
++        }
+     }
+ 
+     private fun poster(url: String?, headers: Map<String, String>?): String? {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt
+index 2742d01..192600e 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt
+@@ -36,6 +36,7 @@ fun CloudStreamStore(plugins: List<CsPlugin>, onChanged: () -> Unit) {
+             val outdated = current != null && plugin.version > current.version
+             ListItem(
+                 headlineContent = { Text(plugin.name) },
++                leadingContent = { AnimeExtensionIcon("cs:${plugin.internalName}") },
+                 supportingContent = {
+                     val error = CloudStreamPlugins.errors[plugin.internalName]
+                     Text(error ?: "${plugin.lang.uppercase()} · v${plugin.version} · ${plugin.description}")
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/coil/MangaCoverFetcher.kt b/app/src/main/java/eu/kanade/tachiyomi/data/coil/MangaCoverFetcher.kt
+index b242bb1..08c0e40 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/coil/MangaCoverFetcher.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/coil/MangaCoverFetcher.kt
+@@ -14,6 +14,8 @@ import coil3.getOrDefault
+ import coil3.request.Options
+ import com.hippo.unifile.UniFile
+ import eu.kanade.tachiyomi.animeextension.AnimeExtensionLoader
++import eu.kanade.tachiyomi.animeextension.CloudStreamNetwork
++import eu.kanade.tachiyomi.animeextension.CloudStreamSource
+ import eu.kanade.tachiyomi.data.cache.CoverCache
+ import eu.kanade.tachiyomi.data.coil.MangaCoverFetcher.Companion.USE_CUSTOM_COVER_KEY
+ import eu.kanade.tachiyomi.network.await
+@@ -383,7 +385,10 @@ private fun HttpSource.asCoverSource() = CoverSource(client, headers)
+ private suspend fun coverSource(context: Context, sourceManager: SourceManager, sourceId: Long): CoverSource? {
+     val mangaSource = sourceManager.get(sourceId) as? HttpSource
+     return mangaSource?.asCoverSource()
+-        ?: AnimeExtensionLoader.httpSource(context, sourceId)?.let { CoverSource(it.client, it.headers) }
++        ?: AnimeExtensionLoader.httpSource(context, sourceId)?.let {
++            val client = if (it is CloudStreamSource) CloudStreamNetwork.posterClient(it.baseUrl) else it.client
++            CoverSource(client, it.headers)
++        }
+ }
+ 
+ data class ChapterThumbnailImage(val sourceId: Long, val url: String)
