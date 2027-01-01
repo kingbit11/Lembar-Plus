@@ -1,0 +1,825 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 0c1155c..ebfbca0 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,6 +10,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ - `Fixed` - for any bug fixes.
+ - `Other` - for technical stuff.
+ 
++## [Belum dirilis]
++### Ditambahkan
++- Toko ekstensi anime kini bisa memakai repo CloudStream
++
+ ## [Unreleased]
+ ### Fixed
+ - Downloaded episodes can be opened from the anime library after their extension is removed
+diff --git a/NOTICE b/NOTICE
+index f2b8002..803358e 100644
+--- a/NOTICE
++++ b/NOTICE
+@@ -3,3 +3,5 @@ lisensi Apache 2.0 (lihat LICENSE). Nama, ikon, warna, dan tampilan telah diubah
+ 
+ Bagian anime berasal dari Animiru (https://github.com/animiruorg/Animiru), lisensi GPL-3.0.
+ Karena itu gabungan ini dibagikan dengan GPL-3.0 (lihat LICENSE). Kode dari Mihon tetap Apache-2.0 (LICENSE-APACHE).
++
++Dukungan plugin CloudStream memakai kode dari https://github.com/recloudstream/cloudstream (GPL-3.0).
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 4c4b897..698f2e6 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -462,4 +462,9 @@ dependencies {
+     implementation("androidx.media3:media3-ui:1.11.1")
+     implementation("androidx.media3:media3-session:1.11.1")
+     implementation("androidx.media3:media3-database:1.11.1")
++
++    // Pustaka plugin CloudStream, dikunci pada commit yang sama dengan kode yang dipakai
++    implementation("com.github.recloudstream.cloudstream:library-android:f2ffe6a21b")
++    implementation("com.github.Blatzar:NiceHttp:0.4.18")
++    implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.13.1")
+ }
+diff --git a/app/proguard-rules.pro b/app/proguard-rules.pro
+index e12c77d..5294c14 100644
+--- a/app/proguard-rules.pro
++++ b/app/proguard-rules.pro
+@@ -91,3 +91,14 @@
+     public <init>();
+     public void destroy();
+ }
++
++# Plugin CloudStream memanggil kelas-kelas ini lewat namanya
++-keep class com.lagradost.** { *; }
++-keep class com.fasterxml.jackson.** { *; }
++-keep class org.mozilla.javascript.** { *; }
++-dontwarn com.fasterxml.jackson.databind.**
++-dontwarn org.mozilla.javascript.**
++-dontwarn java.beans.**
++-dontwarn javax.script.**
++-dontwarn javax.lang.model.**
++-dontwarn jdk.dynalink.**
+diff --git a/app/src/main/java/com/lagradost/cloudstream3/network/CloudflareKiller.kt b/app/src/main/java/com/lagradost/cloudstream3/network/CloudflareKiller.kt
+new file mode 100644
+index 0000000..8b14eea
+--- /dev/null
++++ b/app/src/main/java/com/lagradost/cloudstream3/network/CloudflareKiller.kt
+@@ -0,0 +1,141 @@
++// From https://github.com/recloudstream/cloudstream
++// Copyright CloudStream contributors, GPL-3.0
++package com.lagradost.cloudstream3.network
++
++import android.util.Log
++import android.webkit.CookieManager
++import androidx.annotation.AnyThread
++import com.lagradost.cloudstream3.app
++import com.lagradost.cloudstream3.mvvm.debugWarning
++import com.lagradost.cloudstream3.mvvm.safe
++import com.lagradost.nicehttp.cookies
++import kotlinx.coroutines.runBlocking
++import okhttp3.Headers
++import okhttp3.Interceptor
++import okhttp3.Request
++import okhttp3.Response
++import java.net.URI
++
++
++@AnyThread
++class CloudflareKiller : Interceptor {
++    companion object {
++        const val TAG = "CloudflareKiller"
++        private val ERROR_CODES = listOf(403, 503)
++        private val CLOUDFLARE_SERVERS = listOf("cloudflare-nginx", "cloudflare")
++        fun parseCookieMap(cookie: String): Map<String, String> {
++            return cookie.split(";").associate {
++                val split = it.split("=")
++                (split.getOrNull(0)?.trim() ?: "") to (split.getOrNull(1)?.trim() ?: "")
++            }.filter { it.key.isNotBlank() && it.value.isNotBlank() }
++        }
++    }
++
++    init {
++        // Needs to clear cookies between sessions to generate new cookies.
++        safe {
++            // This can throw an exception on unsupported devices :(
++            CookieManager.getInstance().removeAllCookies(null)
++        }
++    }
++
++    val savedCookies: MutableMap<String, Map<String, String>> = mutableMapOf()
++
++    /**
++     * Gets the headers with cookies, webview user agent included!
++     * */
++    fun getCookieHeaders(url: String): Headers {
++        val userAgentHeaders = WebViewResolver.webViewUserAgent?.let {
++            mapOf("user-agent" to it)
++        } ?: emptyMap()
++
++        return getHeaders(userAgentHeaders, savedCookies[URI(url).host] ?: emptyMap())
++    }
++
++    override fun intercept(chain: Interceptor.Chain): Response = runBlocking {
++        val request = chain.request()
++
++        when (val cookies = savedCookies[request.url.host]) {
++            null -> {
++                val response = chain.proceed(request)
++                if(!(response.header("Server") in CLOUDFLARE_SERVERS && response.code in ERROR_CODES)) {
++                    return@runBlocking response
++                } else {
++                    response.close()
++                    bypassCloudflare(request)?.let {
++                        Log.d(TAG, "Succeeded bypassing cloudflare: ${request.url}")
++                        return@runBlocking it
++                    }
++                }
++            }
++            else -> {
++                return@runBlocking proceed(request, cookies)
++            }
++        }
++
++        debugWarning({ true }) { "Failed cloudflare at: ${request.url}" }
++        return@runBlocking chain.proceed(request)
++    }
++
++    private fun getWebViewCookie(url: String): String? {
++        return safe {
++            CookieManager.getInstance()?.getCookie(url)
++        }
++    }
++
++    /**
++     * Returns true if the cf cookies were successfully fetched from the CookieManager
++     * Also saves the cookies.
++     * */
++    private fun trySolveWithSavedCookies(request: Request): Boolean {
++        // Not sure if this takes expiration into account
++        return getWebViewCookie(request.url.toString())?.let { cookie ->
++            cookie.contains("cf_clearance").also { solved ->
++                if (solved) savedCookies[request.url.host] = parseCookieMap(cookie)
++            }
++        } ?: false
++    }
++
++    private suspend fun proceed(request: Request, cookies: Map<String, String>): Response {
++        val userAgentMap = WebViewResolver.getWebViewUserAgent()?.let {
++            mapOf("user-agent" to it)
++        } ?: emptyMap()
++
++        val headers =
++            getHeaders(request.headers.toMap() + userAgentMap, cookies + request.cookies)
++        // Not await(): that queues the call on the dispatcher this request already has a place
++        // on, and with 5 requests to the host waiting here none of the queued calls can ever start.
++        return app.baseClient.newCall(
++            request.newBuilder()
++                .headers(headers)
++                .build()
++        ).execute()
++    }
++
++    private suspend fun bypassCloudflare(request: Request): Response? {
++        val url = request.url.toString()
++
++        // If no cookies then try to get them
++        // Remove this if statement if cookies expire
++        if (!trySolveWithSavedCookies(request)) {
++            Log.d(TAG, "Loading webview to solve cloudflare for ${request.url}")
++            WebViewResolver(
++                // Never exit based on url
++                Regex(".^"),
++                // Cloudflare needs default user agent
++                userAgent = null,
++                // Cannot use okhttp (i think intercepting cookies fails which causes the issues)
++                useOkhttp = false,
++                // Match every url for the requestCallBack
++                additionalUrls = listOf(Regex("."))
++            ).resolveUsingWebView(
++                url
++            ) {
++                trySolveWithSavedCookies(request)
++            }
++        }
++
++        val cookies = savedCookies[request.url.host] ?: return null
++        return proceed(request, cookies)
++    }
++}
+\ No newline at end of file
+diff --git a/app/src/main/java/com/lagradost/cloudstream3/network/RequestsHelper.kt b/app/src/main/java/com/lagradost/cloudstream3/network/RequestsHelper.kt
+new file mode 100644
+index 0000000..8cc919b
+--- /dev/null
++++ b/app/src/main/java/com/lagradost/cloudstream3/network/RequestsHelper.kt
+@@ -0,0 +1,16 @@
++// Adapted from https://github.com/recloudstream/cloudstream
++// Copyright CloudStream contributors, GPL-3.0
++package com.lagradost.cloudstream3.network
++
++import com.lagradost.cloudstream3.USER_AGENT
++import okhttp3.Headers
++import okhttp3.Headers.Companion.toHeaders
++
++fun getHeaders(headers: Map<String, String>, cookie: Map<String, String>): Headers {
++    val cookies = if (cookie.isEmpty()) {
++        emptyMap()
++    } else {
++        mapOf("Cookie" to cookie.entries.joinToString(" ") { "${it.key}=${it.value};" })
++    }
++    return (mapOf("user-agent" to USER_AGENT) + headers + cookies).toHeaders()
++}
+diff --git a/app/src/main/java/com/lagradost/cloudstream3/plugins/Plugin.kt b/app/src/main/java/com/lagradost/cloudstream3/plugins/Plugin.kt
+new file mode 100644
+index 0000000..e9af63c
+--- /dev/null
++++ b/app/src/main/java/com/lagradost/cloudstream3/plugins/Plugin.kt
+@@ -0,0 +1,16 @@
++// Adapted from https://github.com/recloudstream/cloudstream
++// Copyright CloudStream contributors, GPL-3.0
++package com.lagradost.cloudstream3.plugins
++
++import android.content.Context
++import android.content.res.Resources
++
++abstract class Plugin : BasePlugin() {
++    @Throws(Throwable::class)
++    open fun load(context: Context) {
++        load()
++    }
++
++    var resources: Resources? = null
++    var openSettings: ((context: Context) -> Unit)? = null
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+index 712f0b6..dce81ea 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+@@ -180,8 +180,13 @@ private fun ExtensionRow(extension: AnimeExtension, onTrust: () -> Unit, onUpdat
+             }
+             IconButton(
+                 onClick = {
+-                    val uri = "package:${extension.pkgName}".toUri()
+-                    context.startActivity(Intent(Intent.ACTION_DELETE, uri))
++                    if (extension.pkgName.startsWith("cs:")) {
++                        CloudStreamPlugins.remove(context, extension.pkgName.removePrefix("cs:"))
++                        Toast.makeText(context, "Dihapus. Buka ulang menu anime.", Toast.LENGTH_SHORT).show()
++                    } else {
++                        val uri = "package:${extension.pkgName}".toUri()
++                        context.startActivity(Intent(Intent.ACTION_DELETE, uri))
++                    }
+                 },
+             ) {
+                 Icon(
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionLoader.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionLoader.kt
+index a66d36b..1fad212 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionLoader.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionLoader.kt
+@@ -94,14 +94,14 @@ object AnimeExtensionLoader {
+                 if (signatures.isEmpty()) return@mapNotNull null
+                 InstalledPackage(pkg, signatures.last(), trustExtension.isTrusted(pkg, signatures, stores))
+             }
+-        val state = listOf<Any>(hideNsfw) +
++        val state = listOf<Any>(hideNsfw, CloudStreamPlugins.installed(context).toSet()) +
+             installed.map { Triple(it.info.packageName, it.info.lastUpdateTime, it.isTrusted) }
+         val previous = cached
+         if (!force && previous != null && state == cachedState) return@withContext previous
+ 
+         val extensions = installed.mapNotNull {
+             loadOne(context, it.info, it.signatureHash, it.isTrusted, hideNsfw)
+-        }
++        } + CloudStreamPlugins.load(context, hideNsfw)
+         httpSources = extensions.flatMap { it.sources }.filterIsInstance<AnimeHttpSource>().associateBy { it.id }
+         cachedState = state
+         cached = extensions
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+index 020b1bc..2ec1a11 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+@@ -273,7 +273,7 @@ fun AnimeExtensionsScreen() {
+         val bottom = PaddingValues(bottom = contentPadding.calculateBottomPadding())
+         val inner = Modifier.padding(bottom).consumeWindowInsets(bottom)
+         when {
+-            browse.showStore -> AnimeStore(contentPadding, reload)
++            browse.showStore -> AnimeStore(contentPadding, reload) { reload++ }
+             source != null && anime != null -> key(anime) {
+                 AnimeDetail(
+                     source,
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
+index 9a1b810..2ccf4f0 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
+@@ -166,7 +166,7 @@ internal fun InstallButton(pkgName: String, label: String, onClick: () -> Unit,
+ }
+ 
+ @Composable
+-fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
++fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Unit) {
+     val context = LocalContext.current
+     val preferences = remember { context.getSharedPreferences("anime_store", Context.MODE_PRIVATE) }
+     var url by remember { mutableStateOf(preferences.getString("url", null).orEmpty()) }
+@@ -176,6 +176,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+     var extensions by remember { mutableStateOf(emptyList<StoreExtension>()) }
+     var loading by remember { mutableStateOf(false) }
+     var message by remember { mutableStateOf<String?>(null) }
++    var cloudStream by remember { mutableStateOf<List<CsPlugin>?>(null) }
+     val installed = remember(refresh, extensions) {
+         context.packageManager.getInstalledPackages(0)
+             .associate { it.packageName to PackageInfoCompat.getLongVersionCode(it) }
+@@ -186,8 +187,12 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+         loading = true
+         message = null
+         try {
+-            extensions = fetchExtensions(context, url)
+-            if (extensions.isEmpty()) message = "Tidak ada ekstensi anime yang cocok di toko ini"
++            val plugins = CloudStreamPlugins.fetchRepo(url)
++            cloudStream = plugins
++            if (plugins == null) {
++                extensions = fetchExtensions(context, url)
++                if (extensions.isEmpty()) message = "Tidak ada ekstensi anime yang cocok di toko ini"
++            }
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Throwable) {
+@@ -201,7 +206,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+         OutlinedTextField(
+             value = input,
+             onValueChange = { input = it },
+-            label = { Text("URL toko (…/index.min.json)") },
++            label = { Text("URL toko (index.min.json atau repo.json)") },
+             singleLine = true,
+             modifier = field,
+         )
+@@ -210,6 +215,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+                 url = input.trim()
+                 preferences.edit().putString("url", url).apply()
+                 extensions = emptyList()
++                cloudStream = null
+                 request++
+             },
+             modifier = Modifier.padding(horizontal = 8.dp),
+@@ -225,6 +231,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+         }
+         message?.let { Text(it, Modifier.padding(16.dp)) }
+         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
++        cloudStream?.let { CloudStreamStore(it, onChanged) }
+         val shown = extensions.filter {
+             query.isBlank() || it.name.contains(query.trim(), true) || it.lang.equals(query.trim(), true)
+         }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeVideo.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeVideo.kt
+index a8bbf99..90c55fc 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeVideo.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeVideo.kt
+@@ -95,7 +95,7 @@ private fun videoFlow(source: AnimeSource, episode: SEpisode): Flow<List<VideoOp
+     }
+     if (found) return@channelFlow
+ 
+-    if (source is AnimeHttpSource && MirrorResolver(source).load(episode) { send(it) }) return@channelFlow
++    if (source is AnimeHttpSource && source !is CloudStreamSource && MirrorResolver(source).load(episode) { send(it) }) return@channelFlow
+     failure?.let { throw it }
+ }.flowOn(Dispatchers.IO)
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamPlugins.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamPlugins.kt
+new file mode 100644
+index 0000000..4c9adcf
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamPlugins.kt
+@@ -0,0 +1,173 @@
++package eu.kanade.tachiyomi.animeextension
++
++import android.content.Context
++import com.lagradost.api.setContext
++import com.lagradost.cloudstream3.APIHolder
++import com.lagradost.cloudstream3.app
++import com.lagradost.cloudstream3.plugins.BasePlugin
++import com.lagradost.cloudstream3.plugins.Plugin
++import com.lagradost.cloudstream3.utils.extractorApis
++import dalvik.system.PathClassLoader
++import eu.kanade.tachiyomi.network.GET
++import eu.kanade.tachiyomi.network.NetworkHelper
++import eu.kanade.tachiyomi.network.awaitSuccess
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.withContext
++import logcat.LogPriority
++import org.json.JSONArray
++import org.json.JSONObject
++import tachiyomi.core.common.util.system.logcat
++import uy.kohesive.injekt.Injekt
++import uy.kohesive.injekt.api.get
++import java.io.File
++import java.security.MessageDigest
++import java.util.zip.ZipFile
++
++data class CsPlugin(
++    val name: String,
++    val internalName: String,
++    val url: String,
++    val version: Int,
++    val hash: String,
++    val lang: String,
++    val description: String,
++    val nsfw: Boolean,
++) {
++    fun toJson(): JSONObject = JSONObject()
++        .put("name", name).put("internalName", internalName).put("url", url).put("version", version)
++        .put("fileHash", hash).put("language", lang).put("description", description)
++        .put("tvTypes", JSONArray(if (nsfw) listOf("NSFW") else emptyList<String>()))
++
++    companion object {
++        fun from(json: JSONObject) = CsPlugin(
++            name = json.getString("name"),
++            internalName = json.getString("internalName"),
++            url = json.getString("url"),
++            version = json.optInt("version"),
++            hash = json.optString("fileHash"),
++            lang = json.optString("language"),
++            description = json.optString("description"),
++            nsfw = json.optJSONArray("tvTypes")?.toString()?.contains("\"NSFW\"") == true,
++        )
++    }
++}
++
++/** Memasang dan memuat plugin .cs3 CloudStream. */
++object CloudStreamPlugins {
++
++    private class Loaded(val plugin: BasePlugin, val sources: List<CloudStreamSource>)
++
++    private val loaded = mutableMapOf<String, Loaded>()
++    val errors = mutableMapOf<String, String>()
++
++    private val client get() = Injekt.get<NetworkHelper>().client
++
++    private fun prefs(context: Context) = context.getSharedPreferences("cloudstream_plugins", Context.MODE_PRIVATE)
++
++    private fun file(context: Context, plugin: CsPlugin): File {
++        val safeName = plugin.internalName.replace(Regex("[^A-Za-z0-9._-]"), "_")
++        return File(context.filesDir, "cloudstream/$safeName-${plugin.version}.cs3")
++    }
++
++    fun installed(context: Context): List<CsPlugin> = prefs(context).all.values
++        .mapNotNull { value -> runCatching { CsPlugin.from(JSONObject(value as String)) }.getOrNull() }
++        .filter { file(context, it).exists() }
++
++    private suspend fun download(url: String): ByteArray = withContext(Dispatchers.IO) {
++        client.newCall(GET(url)).awaitSuccess().use { it.body.bytes() }
++    }
++
++    /** null kalau alamatnya bukan repo.json CloudStream. */
++    suspend fun fetchRepo(url: String): List<CsPlugin>? = withContext(Dispatchers.IO) {
++        val text = download(url).decodeToString().trim()
++        val lists = runCatching { JSONObject(text).getJSONArray("pluginLists") }.getOrNull()
++            ?: return@withContext null
++        (0 until lists.length()).flatMap { index ->
++            val plugins = JSONArray(download(lists.getString(index)).decodeToString())
++            (0 until plugins.length())
++                .map { plugins.getJSONObject(it) }
++                // Status 0 berarti pembuatnya menandai plugin sedang mati
++                .filter { it.optInt("status", 1) != 0 }
++                .map { CsPlugin.from(it) }
++        }
++    }
++
++    suspend fun install(context: Context, plugin: CsPlugin) = withContext(Dispatchers.IO) {
++        val bytes = download(plugin.url)
++        if (plugin.hash.startsWith("sha256-")) {
++            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
++            val actual = "sha256-" + digest.joinToString("") { "%02x".format(it) }
++            check(actual == plugin.hash) { "Berkas plugin rusak atau berubah (hash tidak cocok)" }
++        }
++        remove(context, plugin.internalName)
++        val target = file(context, plugin)
++        target.parentFile?.mkdirs()
++        target.writeBytes(bytes)
++        // Android 14 menolak memuat kode dari berkas yang masih bisa ditulisi
++        target.setReadOnly()
++        prefs(context).edit().putString(plugin.internalName, plugin.toJson().toString()).apply()
++    }
++
++    @Synchronized
++    fun remove(context: Context, internalName: String) {
++        val plugin = installed(context).firstOrNull { it.internalName == internalName } ?: return
++        val target = file(context, plugin)
++        val path = target.absolutePath
++        loaded.remove(path)?.let { entry ->
++            runCatching { entry.plugin.beforeUnload() }
++            val providers = APIHolder.allProviders.filter { it.sourcePlugin == path }
++            providers.forEach { APIHolder.removePluginMapping(it) }
++            APIHolder.allProviders.removeAll(providers)
++            extractorApis.removeAll(extractorApis.filter { it.sourcePlugin == path })
++        }
++        target.delete()
++        errors.remove(internalName)
++        prefs(context).edit().remove(internalName).apply()
++    }
++
++    @Synchronized
++    fun load(context: Context, hideNsfw: Boolean): List<AnimeExtension> {
++        val plugins = installed(context).filterNot { hideNsfw && it.nsfw }
++        if (plugins.isEmpty()) return emptyList()
++        setContext(context.applicationContext)
++        app.baseClient = client
++        return plugins.map { info ->
++            val sources = try {
++                loadPlugin(context, file(context, info)).sources.also { errors.remove(info.internalName) }
++            } catch (e: Throwable) {
++                logcat(LogPriority.ERROR, e) { "CloudStream plugin load error: ${info.internalName}" }
++                errors[info.internalName] = e.toString()
++                emptyList()
++            }
++            AnimeExtension(
++                name = info.name,
++                pkgName = "cs:${info.internalName}",
++                versionName = info.version.toString(),
++                versionCode = info.version.toLong(),
++                signatureHash = "",
++                isTrusted = true,
++                sources = sources,
++                isNsfw = info.nsfw,
++            )
++        }
++    }
++
++    private fun loadPlugin(context: Context, file: File): Loaded {
++        val path = file.absolutePath
++        loaded[path]?.let { return it }
++        val manifest = ZipFile(file).use { zip ->
++            val entry = checkNotNull(zip.getEntry("manifest.json")) { "manifest.json tidak ada" }
++            JSONObject(zip.getInputStream(entry).readBytes().decodeToString())
++        }
++        val loader = PathClassLoader(path, context.classLoader)
++        val plugin = loader.loadClass(manifest.getString("pluginClassName"))
++            .getDeclaredConstructor()
++            .newInstance() as BasePlugin
++        plugin.filename = path
++        if (plugin is Plugin) plugin.load(context.applicationContext) else plugin.load()
++        val sources = APIHolder.allProviders
++            .filter { it.sourcePlugin == path }
++            .map { CloudStreamSource(it) }
++        return Loaded(plugin, sources).also { loaded[path] = it }
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt
+new file mode 100644
+index 0000000..7167b9a
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt
+@@ -0,0 +1,177 @@
++package eu.kanade.tachiyomi.animeextension
++
++import com.lagradost.cloudstream3.AnimeLoadResponse
++import com.lagradost.cloudstream3.Episode
++import com.lagradost.cloudstream3.EpisodeResponse
++import com.lagradost.cloudstream3.LiveStreamLoadResponse
++import com.lagradost.cloudstream3.LoadResponse
++import com.lagradost.cloudstream3.MainAPI
++import com.lagradost.cloudstream3.MainPageData
++import com.lagradost.cloudstream3.MainPageRequest
++import com.lagradost.cloudstream3.MovieLoadResponse
++import com.lagradost.cloudstream3.SearchResponse
++import com.lagradost.cloudstream3.ShowStatus
++import com.lagradost.cloudstream3.SubtitleFile
++import com.lagradost.cloudstream3.TvSeriesLoadResponse
++import com.lagradost.cloudstream3.USER_AGENT
++import com.lagradost.cloudstream3.utils.ExtractorLink
++import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
++import eu.kanade.tachiyomi.animesource.model.AnimesPage
++import eu.kanade.tachiyomi.animesource.model.SAnime
++import eu.kanade.tachiyomi.animesource.model.SAnimeEpisodeUpdate
++import eu.kanade.tachiyomi.animesource.model.SEpisode
++import eu.kanade.tachiyomi.animesource.model.Track
++import eu.kanade.tachiyomi.animesource.model.Video
++import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.async
++import kotlinx.coroutines.awaitAll
++import kotlinx.coroutines.coroutineScope
++import kotlinx.coroutines.withContext
++import okhttp3.Headers
++import java.util.concurrent.CopyOnWriteArrayList
++
++/** Satu penyedia CloudStream yang tampil sebagai sumber anime biasa. */
++class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
++
++    override val name: String get() = api.name
++    override val lang: String get() = api.lang
++    override val baseUrl: String get() = api.mainUrl
++
++    // Supaya ID tidak bentrok dengan ekstensi Aniyomi yang namanya sama
++    override val versionId = 1000
++    override val supportsLatest: Boolean get() = api.hasMainPage && api.mainPage.size > 1
++
++    override fun getAnimeUrl(anime: SAnime): String = anime.url
++    override fun getEpisodeUrl(episode: SEpisode): String = episode.url
++
++    override suspend fun getPopularAnime(page: Int): AnimesPage = mainPage(page, api.mainPage)
++
++    override suspend fun getLatestUpdates(page: Int): AnimesPage = mainPage(page, api.mainPage.take(1))
++
++    private suspend fun mainPage(page: Int, sections: List<MainPageData>): AnimesPage = withContext(Dispatchers.IO) {
++        if (!api.hasMainPage) return@withContext AnimesPage(emptyList(), false)
++        val results = coroutineScope {
++            sections.map { section ->
++                async {
++                    val request = MainPageRequest(section.name, section.data, section.horizontalImages)
++                    runCatching { api.getMainPage(page, request) }
++                }
++            }.awaitAll()
++        }
++        // Satu bagian yang gagal tidak boleh mengosongkan seluruh halaman
++        if (results.all { it.isFailure }) results.firstOrNull()?.getOrThrow()
++        val responses = results.mapNotNull { it.getOrNull() }
++        val items = responses.flatMap { response -> response.items.flatMap { it.list } }
++        AnimesPage(items.distinctBy { it.url }.map { it.toAnime() }, responses.any { it.hasNext })
++    }
++
++    override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage =
++        withContext(Dispatchers.IO) {
++            if (query.isBlank()) return@withContext getPopularAnime(page)
++            val response = api.search(query, page)
++            AnimesPage(response?.items.orEmpty().map { it.toAnime() }, response?.hasNext == true)
++        }
++
++    private fun SearchResponse.toAnime(): SAnime = SAnime.create().also {
++        it.url = url
++        it.title = name
++        it.thumbnail_url = posterUrl
++    }
++
++    override suspend fun getAnimeEpisodeUpdate(
++        anime: SAnime,
++        episodes: List<SEpisode>,
++        fetchDetails: Boolean,
++        fetchEpisodes: Boolean,
++    ): SAnimeEpisodeUpdate = withContext(Dispatchers.IO) {
++        val response = checkNotNull(api.load(anime.url)) { "Anime tidak bisa dibuka" }
++        SAnimeEpisodeUpdate(
++            if (fetchDetails) response.toDetails(anime) else anime,
++            if (fetchEpisodes) response.toEpisodes() else episodes,
++        )
++    }
++
++    private fun LoadResponse.toDetails(old: SAnime): SAnime = SAnime.create().also {
++        it.url = old.url
++        it.title = name
++        it.thumbnail_url = posterUrl ?: old.thumbnail_url
++        it.description = plot
++        it.genre = tags?.joinToString()
++        it.status = when ((this as? EpisodeResponse)?.showStatus) {
++            ShowStatus.Ongoing -> SAnime.ONGOING
++            ShowStatus.Completed -> SAnime.COMPLETED
++            else -> SAnime.UNKNOWN
++        }
++        it.initialized = true
++    }
++
++    // Daftar aplikasi dimulai dari episode terbaru, kebalikan dari CloudStream
++    private fun LoadResponse.toEpisodes(): List<SEpisode> = when (this) {
++        is AnimeLoadResponse -> episodes.entries.flatMap { (dub, list) ->
++            val suffix = if (episodes.size > 1) " [${dub.name}]" else ""
++            list.toEpisodes(suffix)
++        }
++        is TvSeriesLoadResponse -> episodes.toEpisodes("")
++        is MovieLoadResponse -> listOf(single(dataUrl, "Film"))
++        is LiveStreamLoadResponse -> listOf(single(dataUrl, "Siaran langsung"))
++        else -> emptyList()
++    }
++
++    private fun List<Episode>.toEpisodes(suffix: String): List<SEpisode> = mapIndexed { index, episode ->
++        val number = episode.episode ?: (index + 1)
++        val season = episode.season?.takeIf { it > 1 }?.let { "S$it " }.orEmpty()
++        val title = episode.name?.takeIf { it.isNotBlank() } ?: "Episode $number"
++        SEpisode.create().also {
++            it.url = episode.data
++            it.name = season + title + suffix
++            it.episode_number = number.toFloat()
++            it.date_upload = episode.date ?: 0L
++        }
++    }.asReversed()
++
++    private fun single(data: String, title: String) = SEpisode.create().also {
++        it.url = data
++        it.name = title
++        it.episode_number = 1f
++    }
++
++    @Deprecated("Use the hoster version instead")
++    override suspend fun getVideoList(episode: SEpisode): List<Video> = withContext(Dispatchers.IO) {
++        val links = CopyOnWriteArrayList<ExtractorLink>()
++        val subtitles = CopyOnWriteArrayList<SubtitleFile>()
++        try {
++            api.loadLinks(episode.url, false, { subtitles.add(it) }, { links.add(it) })
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Throwable) {
++            // Sebagian server gagal itu biasa; pakai yang sudah terkumpul
++            if (links.isEmpty()) throw e
++        }
++        val tracks = subtitles.map { Track(it.url, it.lang) }
++        links.sortedByDescending { it.quality }.map { it.toVideo(tracks) }
++    }
++
++    private fun ExtractorLink.toVideo(subtitles: List<Track>): Video {
++        val requestHeaders = Headers.Builder()
++        getAllHeaders().forEach { (key, value) -> runCatching { requestHeaders.set(key, value) } }
++        if (requestHeaders["User-Agent"] == null) requestHeaders.set("User-Agent", USER_AGENT)
++        // Pemutar mengenali HLS/DASH dari alamatnya; bagian setelah # tidak dikirim ke server
++        val address = when {
++            isM3u8 && ".m3u8" !in url -> "$url#.m3u8"
++            isDash && ".mpd" !in url -> "$url#.mpd"
++            else -> url
++        }
++        val resolution = quality.takeIf { it in 144..4320 && it != 400 }
++        return Video(
++            videoUrl = address,
++            videoTitle = if (resolution == null) name else "$name ${resolution}p",
++            resolution = resolution,
++            headers = requestHeaders.build(),
++            subtitleTracks = subtitles,
++            audioTracks = audioTracks.map { Track(it.url, "Audio") },
++            initialized = true,
++        )
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt
+new file mode 100644
+index 0000000..2742d01
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt
+@@ -0,0 +1,79 @@
++package eu.kanade.tachiyomi.animeextension
++
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.material3.ListItem
++import androidx.compose.material3.Text
++import androidx.compose.material3.TextButton
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.remember
++import androidx.compose.runtime.rememberCoroutineScope
++import androidx.compose.runtime.setValue
++import androidx.compose.ui.platform.LocalContext
++import eu.kanade.tachiyomi.util.system.toast
++import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.launch
++import mihon.app.di.appGraph
++import mihon.domain.extension.model.ContentWarning
++
++@Composable
++fun CloudStreamStore(plugins: List<CsPlugin>, onChanged: () -> Unit) {
++    val context = LocalContext.current
++    val scope = rememberCoroutineScope()
++    var installed by remember { mutableStateOf(CloudStreamPlugins.installed(context).associateBy { it.internalName }) }
++    var busy by remember { mutableStateOf<String?>(null) }
++    val showNsfw = ContentWarning.NSFW in context.appGraph.sourcePreferences.enabledContentWarnings.get()
++    val refresh = {
++        installed = CloudStreamPlugins.installed(context).associateBy { it.internalName }
++        onChanged()
++    }
++
++    LazyColumn {
++        items(plugins.filter { showNsfw || !it.nsfw }, key = { it.internalName }) { plugin ->
++            val current = installed[plugin.internalName]
++            val outdated = current != null && plugin.version > current.version
++            ListItem(
++                headlineContent = { Text(plugin.name) },
++                supportingContent = {
++                    val error = CloudStreamPlugins.errors[plugin.internalName]
++                    Text(error ?: "${plugin.lang.uppercase()} · v${plugin.version} · ${plugin.description}")
++                },
++                trailingContent = {
++                    TextButton(
++                        enabled = busy == null,
++                        onClick = {
++                            if (current != null && !outdated) {
++                                CloudStreamPlugins.remove(context, plugin.internalName)
++                                refresh()
++                            } else {
++                                busy = plugin.internalName
++                                scope.launch {
++                                    try {
++                                        CloudStreamPlugins.install(context, plugin)
++                                        refresh()
++                                    } catch (e: CancellationException) {
++                                        throw e
++                                    } catch (e: Throwable) {
++                                        context.toast("Gagal memasang: ${e.message}")
++                                    }
++                                    busy = null
++                                }
++                            }
++                        },
++                    ) {
++                        Text(
++                            when {
++                                busy == plugin.internalName -> "Memasang…"
++                                outdated -> "Perbarui"
++                                current != null -> "Hapus"
++                                else -> "Pasang"
++                            },
++                        )
++                    }
++                },
++            )
++        }
++    }
++}
