@@ -1,5 +1,11 @@
 package eu.kanade.tachiyomi.animeextension
 
+import kotlinx.coroutines.flow.transformWhile
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineScope
 import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
@@ -45,11 +51,24 @@ private fun cached(source: AnimeSource, episode: SEpisode): List<VideoOption>? =
         ?.takeIf { System.currentTimeMillis() - it.first < CACHE_MS }
         ?.second
 
-fun clearVideoCache() = videoCache.clear()
+fun clearVideoCache() {
+    videoCache.clear()
+    loading.clear()
+}
+
+private data class Progress(
+    val videos: List<VideoOption> = emptyList(),
+    val done: Boolean = false,
+    val error: Throwable? = null,
+)
+
+private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+private val loading = ConcurrentHashMap<String, StateFlow<Progress>>()
 
 /** Membuang link yang gagal, termasuk salinan halamannya di cache HTTP, agar percobaan berikutnya mengambil baru. */
 suspend fun forgetVideos(source: AnimeSource, episode: SEpisode) {
     videoCache.remove(cacheKey(source, episode))
+    loading.remove(cacheKey(source, episode))
     withContext(Dispatchers.IO) {
         runCatching { (source as? AnimeHttpSource)?.client?.cache?.evictAll() }
     }
@@ -117,13 +136,43 @@ private suspend fun extensionVideos(
     if (done.all { it.isNullOrEmpty() }) failure?.let { throw it }
 }
 
-/** Daftar lengkap dari semua server. */
-suspend fun loadVideos(source: AnimeSource, episode: SEpisode): List<VideoOption> {
-    cached(source, episode)?.let { return it }
-    val videos = videoFlow(source, episode).lastOrNull().orEmpty()
-    if (videos.isNotEmpty()) videoCache[cacheKey(source, episode)] = System.currentTimeMillis() to videos
-    return videos
+/** Satu pencarian per episode, dipakai bersama, dan tetap jalan walau pemanggilnya sudah selesai. */
+private fun progress(source: AnimeSource, episode: SEpisode): StateFlow<Progress> {
+    cached(source, episode)?.let { return MutableStateFlow(Progress(it, done = true)) }
+    val key = cacheKey(source, episode)
+    return loading.computeIfAbsent(key) {
+        val state = MutableStateFlow(Progress())
+        loadScope.launch {
+            try {
+                videoFlow(source, episode).collect { state.value = Progress(it) }
+                val videos = state.value.videos
+                if (videos.isNotEmpty() && loading[key] === state) {
+                    videoCache[key] = System.currentTimeMillis() to videos
+                }
+                state.value = Progress(videos, done = true)
+            } catch (e: Throwable) {
+                val error = if (e is CancellationException) IllegalStateException(e.message) else e
+                state.value = Progress(state.value.videos, done = true, error = error)
+            } finally {
+                loading.remove(key, state)
+            }
+        }
+        state
+    }
 }
+
+/** Daftar video yang terus bertambah; nilai terakhir adalah daftar lengkap. */
+@OptIn(ExperimentalCoroutinesApi::class)
+fun watchVideos(source: AnimeSource, episode: SEpisode): Flow<List<VideoOption>> =
+    progress(source, episode).transformWhile {
+        if (it.videos.isNotEmpty()) emit(it.videos)
+        if (it.done && it.videos.isEmpty()) it.error?.let { error -> throw error }
+        !it.done
+    }
+
+/** Daftar lengkap dari semua server. */
+suspend fun loadVideos(source: AnimeSource, episode: SEpisode): List<VideoOption> =
+    watchVideos(source, episode).lastOrNull().orEmpty()
 
 private suspend fun tryResolve(
     source: AnimeSource,
@@ -157,7 +206,7 @@ suspend fun fastVideo(source: AnimeSource, episode: SEpisode, accept: (Video) ->
         // Link tersimpan sudah tidak berlaku, cari ulang
         forgetVideos(source, episode)
     }
-    val first = videoFlow(source, episode).firstOrNull { it.isNotEmpty() }.orEmpty()
+    val first = watchVideos(source, episode).firstOrNull().orEmpty()
     check(first.isNotEmpty()) { "Sumber tidak memberikan video untuk episode ini" }
     tryResolve(source, first, accept).first?.let { return it }
 

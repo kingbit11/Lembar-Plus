@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.animeextension
 
+import kotlinx.coroutines.flow.firstOrNull
+import android.widget.ArrayAdapter
 import mihon.app.di.appGraph
 import android.content.Context
 import androidx.media3.datasource.cache.CacheDataSource
@@ -151,6 +153,7 @@ class AnimePlayerActivity :
     private var http: OkHttpDataSource.Factory? = null
     private var queue: PlayQueue? = null
     private var playerView: PlayerView? = null
+    private var prefetch: Job? = null
     // null selama waktu intro masih dicari, kosong kalau tidak ada datanya
     private var intros: List<TimeStamp>? = null
     private var introSearch: Job? = null
@@ -533,7 +536,20 @@ class AnimePlayerActivity :
         exo.prepare()
         exo.playWhenReady = autoPlay
         WatchHistory.add(this, current.historyEntry)
+        prefetchNext(exo, current)
         toast(current.title)
+    }
+
+    // Video episode berikutnya dicari 3 menit sebelum habis, agar pindahnya cepat
+    private fun prefetchNext(exo: Player, current: PlayQueue) {
+        prefetch?.cancel()
+        val source = current.source ?: return
+        val next = current.nextIndex()?.let { current.episodes[it] } ?: return
+        if (appGraph.basePreferences.downloadedOnly.get()) return
+        prefetch = lifecycleScope.launch {
+            while (exo.duration <= 0 || exo.duration - exo.currentPosition > 180_000) delay(5_000)
+            runCatching { loadVideos(source, next) }
+        }
     }
 
     private fun forgetCurrent(index: Int? = null) {
@@ -579,11 +595,24 @@ class AnimePlayerActivity :
         }
         checkNotNull(source) { "Ekstensi tidak terpasang" }
         toast("Memuat video…")
+        // Server yang sama ditunggu paling lama 3 detik, selain itu pakai yang paling dulu menjawab
         val chosen = option
-            ?: loadVideos(source, episode).let { list -> list.firstOrNull { it.label == label } ?: list.firstOrNull() }
+            ?: withTimeoutOrNull(3_000) {
+                watchVideos(source, episode).firstOrNull { list -> list.any { it.label == label } }
+            }?.first { it.label == label }
+            ?: watchVideos(source, episode).firstOrNull()?.firstOrNull()
             ?: error("Tidak ada video")
-        val video = resolveVideo(source, chosen.video)
-        check(!video.usesHttpServer()) { "Video ini butuh server lokal, belum didukung" }
+        val video = try {
+            resolveVideo(source, chosen.video).also {
+                check(!it.usesHttpServer()) { "Video ini butuh server lokal, belum didukung" }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            if (option != null) throw e
+            // Server tercepat gagal, coba yang lain
+            return fastVideo(source, episode) { !it.usesHttpServer() } ?: throw e
+        }
         return video to chosen.label
     }
 
@@ -603,14 +632,26 @@ class AnimePlayerActivity :
         val index = current.index
         toast("Mencari server…")
         lifecycleScope.launch {
+            // Daftar langsung tampil, server lain menyusul di bawahnya tanpa menggeser yang sudah ada
+            val builder = dialog()
+            val names = ArrayAdapter<String>(builder.context, android.R.layout.simple_list_item_1)
+            val options = mutableListOf<VideoOption>()
+            var shown = false
             try {
-                val options = loadVideos(source, current.episode)
-                check(options.isNotEmpty()) { "Tidak ada video" }
-                if (index != current.index) return@launch
-                val names = options.map { it.label.ifBlank { "Video" } }.toTypedArray()
-                dialog().setTitle("Server / kualitas")
-                    .setItems(names) { _, choice -> load(index, options[choice]) }
-                    .show()
+                watchVideos(source, current.episode).collect { list ->
+                    val fresh = list.filter { new ->
+                        options.none { it.label == new.label && it.video.videoUrl == new.video.videoUrl }
+                    }
+                    options += fresh
+                    names.addAll(fresh.map { it.label.ifBlank { "Video" } })
+                    if (!shown && index == current.index && !isFinishing) {
+                        shown = true
+                        builder.setTitle("Server / kualitas")
+                            .setAdapter(names) { _, choice -> load(index, options[choice]) }
+                            .show()
+                    }
+                }
+                if (options.isEmpty()) toast("Tidak ada video")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
