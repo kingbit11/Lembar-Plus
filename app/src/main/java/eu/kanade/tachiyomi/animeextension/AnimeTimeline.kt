@@ -61,7 +61,12 @@ private fun coverOf(anime: SavedAnime) =
     MangaCoverData(anime.url.hashCode().toLong(), anime.sourceId, false, anime.cover, null)
 
 @Composable
-fun AnimeHistoryTab(contentPadding: PaddingValues, library: AnimeLibrary, onOpen: (SavedAnime) -> Unit) {
+fun AnimeHistoryTab(
+    contentPadding: PaddingValues,
+    library: AnimeLibrary,
+    onOpen: (SavedAnime) -> Unit,
+    onResume: (HistoryEntry) -> Unit,
+) {
     val context = LocalContext.current
     val locale = LocalLocale.current
     val is24HourSystem = rememberIs24HourSystem()
@@ -81,7 +86,7 @@ fun AnimeHistoryTab(contentPadding: PaddingValues, library: AnimeLibrary, onOpen
                     title = latest.anime.title,
                     subtitle = latest.episodeName,
                     cover = coverOf(latest.anime),
-                    onClick = { onOpen(latest.anime) },
+                    onClick = { onResume(latest) },
                 )
             }
         }

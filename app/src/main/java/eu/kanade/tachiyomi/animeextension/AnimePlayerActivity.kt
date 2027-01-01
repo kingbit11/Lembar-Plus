@@ -404,13 +404,32 @@ class AnimePlayerActivity :
         }
     }
 
-    // Geser tegak: kiri untuk kecerahan, kanan untuk volume
+    // Geser tegak: kiri kecerahan, kanan volume. Ketuk dua kali: lompat 10 detik. Tahan: 2x
     private fun addGestures(view: PlayerView) {
         val audio = getSystemService(AudioManager::class.java)
         val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         var dragging = false
         var left = false
         var start = 0f
+        var speedBeforeHold: Float? = null
+        val hint = android.widget.TextView(this).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            textSize = 18f
+            setShadowLayer(8f, 0f, 0f, android.graphics.Color.BLACK)
+            visibility = View.GONE
+        }
+        val top = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            android.view.Gravity.CENTER_HORIZONTAL,
+        ).apply { topMargin = dp(48) }
+        view.overlayFrameLayout?.addView(hint, top)
+        val hideHint = Runnable { hint.visibility = View.GONE }
+        fun showHint(text: String) {
+            hint.removeCallbacks(hideHint)
+            hint.text = text
+            hint.visibility = View.VISIBLE
+        }
         val detector = GestureDetector(
             this,
             object : GestureDetector.SimpleOnGestureListener() {
@@ -423,6 +442,32 @@ class AnimePlayerActivity :
                         audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
                     }
                     return true
+                }
+
+                override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                    view.performClick()
+                    return true
+                }
+
+                override fun onDoubleTap(e: MotionEvent): Boolean {
+                    val exo = player ?: return false
+                    if (e.x < view.width / 2) {
+                        exo.seekBack()
+                        showHint("−10 detik")
+                    } else {
+                        exo.seekForward()
+                        showHint("+10 detik")
+                    }
+                    hint.postDelayed(hideHint, 700)
+                    return true
+                }
+
+                override fun onLongPress(e: MotionEvent) {
+                    val exo = player ?: return
+                    if (!exo.isPlaying) return
+                    speedBeforeHold = exo.playbackParameters.speed
+                    exo.setPlaybackSpeed(2f)
+                    showHint("2x")
                 }
 
                 override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
@@ -444,8 +489,15 @@ class AnimePlayerActivity :
         )
         view.setOnTouchListener { _, event ->
             detector.onTouchEvent(event)
-            if (dragging) view.isPressed = false
-            dragging
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                speedBeforeHold?.let {
+                    player?.setPlaybackSpeed(it)
+                    speedBeforeHold = null
+                    hint.visibility = View.GONE
+                }
+            }
+            // Ketukan diurus detektor, agar ketuk dua kali tidak ikut memunculkan kontrol
+            true
         }
     }
 

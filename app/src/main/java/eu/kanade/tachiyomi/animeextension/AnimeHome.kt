@@ -1,5 +1,11 @@
 package eu.kanade.tachiyomi.animeextension
 
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.joinAll
+import java.util.concurrent.atomic.AtomicInteger
 import androidx.compose.ui.res.painterResource
 import android.content.Context
 import androidx.compose.animation.graphics.res.animatedVectorResource
@@ -131,6 +137,42 @@ object AnimeUpdates {
     private fun preferences(context: Context) =
         context.getSharedPreferences("anime_updates", Context.MODE_PRIVATE)
 
+    var checking by mutableStateOf(false)
+        private set
+    var result by mutableStateOf<String?>(null)
+        private set
+
+    /** Jalan di luar layar, jadi tidak batal saat pindah tab. */
+    fun checkAll(context: Context, library: List<SavedAnime>, sources: List<AnimeSource>) {
+        if (checking) return
+        checking = true
+        result = null
+        val app = context.applicationContext
+        scope.launch {
+            val limit = Semaphore(4)
+            val lock = Mutex()
+            val failed = AtomicInteger()
+            library.filterNot { it.seasons }.map { saved ->
+                launch {
+                    limit.withPermit {
+                        try {
+                            val source = checkNotNull(sources.firstOrNull { it.id == saved.sourceId })
+                            val episodes =
+                                source.getAnimeEpisodeUpdate(saved.toSAnime(), emptyList(), false, true).episodes
+                            lock.withLock { record(app, saved, episodes) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            failed.incrementAndGet()
+                        }
+                    }
+                }
+            }.joinAll()
+            result = if (failed.get() > 0) "${failed.get()} anime gagal diperiksa" else "Selesai diperiksa"
+            checking = false
+        }
+    }
+
     fun refresh() {
         version++
     }
@@ -188,9 +230,8 @@ fun AnimeUpdatesTab(
     onOpen: (SavedAnime) -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
+    val busy = AnimeUpdates.checking
+    val message = AnimeUpdates.result
     val updates = AnimeUpdates.read(context)
     val timeZone = context.appGraph.timeZoneContext.currentTimeZone()
 
@@ -199,31 +240,10 @@ fun AnimeUpdatesTab(
             Button(
                 enabled = !busy && library.isNotEmpty(),
                 modifier = Modifier.padding(horizontal = 12.dp),
-                onClick = {
-                    busy = true
-                    message = null
-                    scope.launch {
-                        var failed = 0
-                        library.filterNot { it.seasons }.forEach { saved ->
-                            try {
-                                val source = checkNotNull(sources.firstOrNull { it.id == saved.sourceId })
-                                val episodes = withContext(Dispatchers.IO) {
-                                    source.getAnimeEpisodeUpdate(saved.toSAnime(), emptyList(), false, true).episodes
-                                }
-                                AnimeUpdates.record(context, saved, episodes)
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Throwable) {
-                                failed++
-                            }
-                        }
-                        message = if (failed > 0) "$failed anime gagal diperiksa" else "Selesai diperiksa"
-                        busy = false
-                    }
-                },
+                onClick = { AnimeUpdates.checkAll(context, library, sources) },
             ) { Text(if (busy) "Memeriksa…" else "Periksa pembaruan") }
         }
-        message?.let { item { Text(it, Modifier.padding(16.dp)) } }
+        message?.let { text -> item { Text(text, Modifier.padding(16.dp)) } }
         if (updates.isEmpty()) item { Text("Belum ada episode baru", Modifier.padding(16.dp)) }
         updates.groupBy { localDateOf(it.foundAt, timeZone) }.forEach { (date, group) ->
             item { DateHeader(date) }

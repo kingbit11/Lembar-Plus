@@ -102,6 +102,8 @@ fun AnimeDetail(
     onOpenSeason: (SAnime) -> Unit,
     onBack: () -> Unit,
     onSearch: (String) -> Unit,
+    autoPlay: String? = null,
+    onAutoPlayed: () -> Unit = {},
 ) {
     var detail by remember { mutableStateOf<Detail?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -420,6 +422,12 @@ fun AnimeDetail(
                     .padding(bottom = contentPadding.calculateBottomPadding()),
             )
         }
+    }
+
+    LaunchedEffect(detail, autoPlay) {
+        if (detail == null || autoPlay == null) return@LaunchedEffect
+        onAutoPlayed()
+        order.firstOrNull { it.name == autoPlay }?.let { watch(it) }
     }
 
     opening?.let { episode ->

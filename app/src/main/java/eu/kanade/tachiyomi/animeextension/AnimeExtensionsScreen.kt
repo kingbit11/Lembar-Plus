@@ -60,6 +60,9 @@ class AnimeBrowseViewModel : ViewModel() {
     // Anime yang diketuk sebelum ekstensinya selesai dimuat
     var waiting: SavedAnime? = null
 
+    // Alamat anime dan nama episode yang langsung diputar dari "Lanjut tonton"
+    var resume by mutableStateOf<Pair<String, String>?>(null)
+
     // Ekstensi baru membaca pengaturannya setelah dibuat ulang
     var sourceOutdated = false
         private set
@@ -254,7 +257,10 @@ fun AnimeExtensionsScreen() {
                 }
                 AnimeDownloads.episodes(context, saved).isNotEmpty() ->
                     browse.openSaved(MissingAnimeSource(saved.sourceId), saved.toSAnime())
-                else -> Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
+                else -> {
+                    browse.resume = null
+                    Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
+                }
             }
         }
         LaunchedEffect(list) {
@@ -274,6 +280,8 @@ fun AnimeExtensionsScreen() {
                     anime,
                     library,
                     contentPadding,
+                    autoPlay = browse.resume?.takeIf { it.first == anime.url }?.second,
+                    onAutoPlayed = { browse.resume = null },
                     onOpenSeason = { browse.stack.add(it) },
                     onBack = browse::back,
                     onSearch = {
@@ -307,7 +315,10 @@ fun AnimeExtensionsScreen() {
             }
             browse.tab == 0 -> AnimeLibraryTab(contentPadding, library, list, openSaved, openSaved)
             browse.tab == 1 -> AnimeUpdatesTab(contentPadding, library.entries, sources, openSaved)
-            browse.tab == 2 -> AnimeHistoryTab(contentPadding, library, openSaved)
+            browse.tab == 2 -> AnimeHistoryTab(contentPadding, library, openSaved) {
+                browse.resume = it.anime.url to it.episodeName
+                openSaved(it.anime)
+            }
             browse.tab == 3 -> Box(inner) {
                 AnimeBrowseTab(
                     extensions = list.orEmpty(),
