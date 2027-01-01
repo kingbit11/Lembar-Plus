@@ -61,7 +61,8 @@ class AnimeBrowseViewModel : ViewModel() {
     var waiting: SavedAnime? = null
 
     // Ekstensi baru membaca pengaturannya setelah dibuat ulang
-    private var sourceOutdated = false
+    var sourceOutdated = false
+        private set
 
     fun expectNewSettings() {
         sourceOutdated = true
@@ -165,7 +166,7 @@ fun AnimeExtensionsScreen() {
     val context = LocalContext.current
     val navigator = LocalNavigator.current
     val isTabletUi = isTabletUi()
-    var extensions by remember { mutableStateOf<List<AnimeExtension>?>(null) }
+    var extensions by remember { mutableStateOf(AnimeExtensionLoader.cached) }
     var reload by remember { mutableIntStateOf(0) }
     var toTrust by remember { mutableStateOf<AnimeExtension?>(null) }
     val browse = viewModel { AnimeBrowseViewModel() }
@@ -178,8 +179,8 @@ fun AnimeExtensionsScreen() {
     var confirmClearHistory by remember { mutableStateOf(false) }
 
     LaunchedEffect(reload) {
-        val loaded = AnimeExtensionLoader.load(context)
         // reload masih 0 berarti layar ini baru diintip lewat gestur kembali, belum benar-benar dibuka
+        val loaded = AnimeExtensionLoader.load(context, force = reload > 0 && browse.sourceOutdated)
         if (reload > 0) browse.refreshSource(loaded.flatMap { it.sources })
         extensions = loaded
     }

@@ -50,17 +50,34 @@ object AnimeExtensionLoader {
     private val lock = Mutex()
 
     // null selama ekstensi belum pernah dimuat
+    @Volatile
     private var httpSources: Map<Long, AnimeHttpSource>? = null
 
-    suspend fun load(context: Context): List<AnimeExtension> = lock.withLock { scan(context) }
+    /** Hasil pemuatan terakhir; null selama belum pernah dimuat. */
+    @Volatile
+    var cached: List<AnimeExtension>? = null
+        private set
+
+    // Keadaan paket saat [cached] dibuat
+    private var cachedState: List<Any> = emptyList()
+
+    /** Kode ekstensi hanya dimuat ulang kalau paket atau kepercayaannya berubah, atau [force]. */
+    suspend fun load(context: Context, force: Boolean = false): List<AnimeExtension> =
+        lock.withLock { scan(context, force) }
 
     /** Memuat ekstensi dulu kalau perlu, karena sampul bisa diminta sebelum layar anime siap. */
-    suspend fun httpSource(context: Context, id: Long): AnimeHttpSource? = lock.withLock {
-        if (httpSources == null) scan(context)
-        httpSources?.get(id)
+    suspend fun httpSource(context: Context, id: Long): AnimeHttpSource? {
+        // Tanpa kunci kalau sudah ada, supaya sampul tidak antre di belakang pemindaian
+        httpSources?.get(id)?.let { return it }
+        return lock.withLock {
+            if (httpSources == null) scan(context, force = false)
+            httpSources?.get(id)
+        }
     }
 
-    private suspend fun scan(context: Context): List<AnimeExtension> = withContext(Dispatchers.IO) {
+    private class InstalledPackage(val info: PackageInfo, val signatureHash: String, val isTrusted: Boolean)
+
+    private suspend fun scan(context: Context, force: Boolean): List<AnimeExtension> = withContext(Dispatchers.IO) {
         val stores = context.appGraph.extensionStoreRepository.getAllAsFlow().first()
         val trustExtension = context.appGraph.trustExtension
         val preferences = context.appGraph.sourcePreferences
@@ -70,15 +87,25 @@ object AnimeExtensionLoader {
         @Suppress("DEPRECATION")
         val packages = context.packageManager.getInstalledPackages(FLAGS)
 
-        packages
+        val installed = packages
             .filter { pkg -> pkg.reqFeatures.orEmpty().any { it.name == FEATURE } }
             .mapNotNull { pkg ->
                 val signatures = ExtensionLoader.getSignatures(pkg).orEmpty()
                 if (signatures.isEmpty()) return@mapNotNull null
-                loadOne(context, pkg, signatures.last(), trustExtension.isTrusted(pkg, signatures, stores), hideNsfw)
+                InstalledPackage(pkg, signatures.last(), trustExtension.isTrusted(pkg, signatures, stores))
             }
-    }.also { extensions ->
+        val state = listOf<Any>(hideNsfw) +
+            installed.map { Triple(it.info.packageName, it.info.lastUpdateTime, it.isTrusted) }
+        val previous = cached
+        if (!force && previous != null && state == cachedState) return@withContext previous
+
+        val extensions = installed.mapNotNull {
+            loadOne(context, it.info, it.signatureHash, it.isTrusted, hideNsfw)
+        }
         httpSources = extensions.flatMap { it.sources }.filterIsInstance<AnimeHttpSource>().associateBy { it.id }
+        cachedState = state
+        cached = extensions
+        extensions
     }
 
     private fun loadOne(
