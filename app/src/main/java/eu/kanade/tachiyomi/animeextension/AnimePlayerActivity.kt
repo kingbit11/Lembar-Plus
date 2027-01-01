@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.animeextension
 
 import mihon.app.di.appGraph
 import android.content.Context
+import androidx.media3.datasource.cache.CacheDataSource
 import android.media.AudioManager
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -184,7 +185,13 @@ class AnimePlayerActivity :
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
         val exo = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, factory)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(
+                // Unduhan HLS/DASH dibaca dari cache; pemutar tidak menulis ke sana
+                CacheDataSource.Factory()
+                    .setCache(AnimeDownloads.cache(this))
+                    .setUpstreamDataSourceFactory(DefaultDataSource.Factory(this, factory))
+                    .setCacheWriteDataSinkFactory(null),
+            ))
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             // Berbagi fokus audio dengan aplikasi lain, dan jeda saat headset dicabut
@@ -365,8 +372,10 @@ class AnimePlayerActivity :
                 // Label server tetap dipakai setelah memutar file, untuk episode daring berikutnya
                 val (video, videoLabel) = if (local != null) local to label else stream(current.source, episode, option)
                 saveProgress()
+                val old = current.progressKey
                 current.index = index
                 play(video, videoLabel, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED), start)
+                if (old != current.progressKey) AnimeDownloads.removeIfWatched(this@AnimePlayerActivity, old)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -496,6 +505,7 @@ class AnimePlayerActivity :
         session?.release()
         player?.release()
         player = null
+        if (isFinishing) queue?.let { AnimeDownloads.removeIfWatched(applicationContext, it.progressKey) }
         if (running === this) running = null
         super.onDestroy()
     }
