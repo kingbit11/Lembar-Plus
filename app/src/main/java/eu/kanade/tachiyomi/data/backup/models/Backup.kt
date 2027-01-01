@@ -12,4 +12,6 @@ data class Backup(
     @ProtoNumber(104) var backupPreferences: List<BackupPreference> = emptyList(),
     @ProtoNumber(105) var backupSourcePreferences: List<BackupSourcePreferences> = emptyList(),
     @ProtoNumber(106) var backupExtensionStores: List<BackupExtensionStore> = emptyList(),
+    // Khusus Lembar Plus; nomornya jauh di atas milik Mihon supaya tidak bentrok
+    @ProtoNumber(900) var backupAnime: List<BackupSourcePreferences> = emptyList(),
 )

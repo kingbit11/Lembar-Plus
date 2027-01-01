@@ -30,6 +30,10 @@ object AnimeCategories {
     private fun preferences(context: Context) =
         context.getSharedPreferences("anime_categories", Context.MODE_PRIVATE)
 
+    fun refresh() {
+        version++
+    }
+
     private fun key(anime: SavedAnime) = "of|${anime.sourceId}|${anime.url}"
 
     fun all(context: Context): List<String> {

@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Fixed
+- Anime library, history, watch progress, categories and updates are now included in backups
 - Damaged anime data is no longer silently replaced with an empty list
 
 ### Changed

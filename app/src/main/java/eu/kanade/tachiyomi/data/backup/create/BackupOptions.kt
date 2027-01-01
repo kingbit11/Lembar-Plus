@@ -14,6 +14,7 @@ data class BackupOptions(
     val extensionStores: Boolean = true,
     val sourceSettings: Boolean = true,
     val privateSettings: Boolean = false,
+    val anime: Boolean = true,
 ) {
 
     fun asBooleanArray() = booleanArrayOf(
@@ -27,9 +28,10 @@ data class BackupOptions(
         extensionStores,
         sourceSettings,
         privateSettings,
+        anime,
     )
 
-    fun canCreate() = libraryEntries || categories || appSettings || extensionStores || sourceSettings
+    fun canCreate() = libraryEntries || categories || appSettings || extensionStores || sourceSettings || anime
 
     companion object {
         val libraryOptions = listOf(
@@ -66,6 +68,11 @@ data class BackupOptions(
                 getter = BackupOptions::readEntries,
                 setter = { options, enabled -> options.copy(readEntries = enabled) },
                 enabled = { it.libraryEntries },
+            ),
+            Entry(
+                label = MR.strings.label_anime,
+                getter = BackupOptions::anime,
+                setter = { options, enabled -> options.copy(anime = enabled) },
             ),
         )
 
@@ -104,6 +111,8 @@ data class BackupOptions(
             extensionStores = array[7],
             sourceSettings = array[8],
             privateSettings = array[9],
+            // Pekerjaan yang dijadwalkan versi lama belum punya isian ini
+            anime = array.getOrElse(10) { true },
         )
     }
 

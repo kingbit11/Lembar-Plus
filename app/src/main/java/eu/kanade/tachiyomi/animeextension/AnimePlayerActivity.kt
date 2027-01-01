@@ -49,6 +49,10 @@ object WatchProgress {
     private fun preferences(context: Context) =
         context.getSharedPreferences("anime_progress", Context.MODE_PRIVATE)
 
+    fun refresh() {
+        version++
+    }
+
     fun read(context: Context, key: String): Long {
         version
         return preferences(context).getLong(key, 0L)

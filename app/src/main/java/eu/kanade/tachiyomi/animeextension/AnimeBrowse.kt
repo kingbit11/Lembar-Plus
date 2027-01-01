@@ -227,6 +227,10 @@ object AnimeSourceFilter {
     private fun preferences(context: Context) =
         context.getSharedPreferences("anime_browse", Context.MODE_PRIVATE)
 
+    fun refresh() {
+        version++
+    }
+
     fun disabled(context: Context): Set<String> {
         version
         return preferences(context).getStringSet("disabled", null).orEmpty().toSet()

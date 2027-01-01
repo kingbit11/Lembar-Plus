@@ -122,6 +122,10 @@ object AnimeUpdates {
     private fun preferences(context: Context) =
         context.getSharedPreferences("anime_updates", Context.MODE_PRIVATE)
 
+    fun refresh() {
+        version++
+    }
+
     fun read(context: Context): List<AnimeUpdate> {
         version
         return preferences(context).readList("entries")

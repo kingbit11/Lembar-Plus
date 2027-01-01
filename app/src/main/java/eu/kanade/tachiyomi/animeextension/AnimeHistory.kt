@@ -24,6 +24,10 @@ object WatchHistory {
     private fun preferences(context: Context) =
         context.getSharedPreferences("anime_history", Context.MODE_PRIVATE)
 
+    fun refresh() {
+        version++
+    }
+
     fun read(context: Context): List<HistoryEntry> {
         version
         return preferences(context).readList("entries")

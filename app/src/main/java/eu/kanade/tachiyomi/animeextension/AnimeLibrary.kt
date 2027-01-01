@@ -1,8 +1,9 @@
 package eu.kanade.tachiyomi.animeextension
 
 import android.content.Context
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import eu.kanade.tachiyomi.animesource.model.FetchType
 import eu.kanade.tachiyomi.animesource.model.SAnime
@@ -36,31 +37,43 @@ data class SavedAnime(
 class AnimeLibrary(context: Context) {
     private val preferences = context.getSharedPreferences("anime_library", Context.MODE_PRIVATE)
 
-    var entries by mutableStateOf(load())
-        private set
-
-    private fun load(): List<SavedAnime> = preferences.readList("entries")
+    // Diturunkan dari penyimpanan supaya ikut berubah setelah Backup dipulihkan
+    val entries: List<SavedAnime> by derivedStateOf {
+        version
+        preferences.readList<SavedAnime>("entries")
+    }
 
     fun contains(sourceId: Long, url: String) = entries.any { it.sourceId == sourceId && it.url == url }
 
     fun toggle(entry: SavedAnime) {
-        entries = if (contains(entry.sourceId, entry.url)) {
-            entries.filterNot { it.sourceId == entry.sourceId && it.url == entry.url }
-        } else {
-            entries + entry
-        }
-        save()
+        save(
+            if (contains(entry.sourceId, entry.url)) {
+                entries.filterNot { it.sourceId == entry.sourceId && it.url == entry.url }
+            } else {
+                entries + entry
+            },
+        )
     }
 
     /** Dipakai saat migrasi sumber; posisi di pustaka tetap. */
     fun replace(from: SavedAnime, to: SavedAnime) {
-        entries = entries
-            .map { if (it.sourceId == from.sourceId && it.url == from.url) to else it }
-            .distinctBy { it.sourceId to it.url }
-        save()
+        save(
+            entries
+                .map { if (it.sourceId == from.sourceId && it.url == from.url) to else it }
+                .distinctBy { it.sourceId to it.url },
+        )
     }
 
-    private fun save() {
-        preferences.edit().putString("entries", Json.encodeToString(entries)).apply()
+    private fun save(updated: List<SavedAnime>) {
+        preferences.edit().putString("entries", Json.encodeToString(updated)).apply()
+        refresh()
+    }
+
+    companion object {
+        private var version by mutableIntStateOf(0)
+
+        fun refresh() {
+            version++
+        }
     }
 }

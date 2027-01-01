@@ -5,6 +5,7 @@ import android.net.Uri
 import dev.zacsweers.metro.Assisted
 import dev.zacsweers.metro.AssistedFactory
 import dev.zacsweers.metro.AssistedInject
+import eu.kanade.tachiyomi.animeextension.AnimeBackup
 import eu.kanade.tachiyomi.data.backup.BackupDecoder
 import eu.kanade.tachiyomi.data.backup.BackupNotifier
 import eu.kanade.tachiyomi.data.backup.models.BackupCategory
@@ -127,6 +128,9 @@ class BackupRestorer(
         if (options.sourceSettings) {
             restoreAmount += 1
         }
+        if (options.anime) {
+            restoreAmount += 1
+        }
 
         coroutineScope {
             val restoreCategoriesJob = if (options.categories) {
@@ -153,6 +157,9 @@ class BackupRestorer(
             }
             if (options.extensionStores) {
                 restoreExtensionStores(backup.backupExtensionStores)
+            }
+            if (options.anime) {
+                restoreAnime(backup.backupAnime)
             }
 
             // TODO: optionally trigger online library + tracker update
@@ -255,6 +262,20 @@ class BackupRestorer(
         val progress = restoreProgress.incrementAndFetch()
         notifier.showRestoreProgress(
             context.stringResource(MR.strings.source_settings),
+            progress,
+            restoreAmount,
+            isSync,
+        )
+    }
+
+    @IgnorableReturnValue
+    private fun CoroutineScope.restoreAnime(backupAnime: List<BackupSourcePreferences>) = launch {
+        ensureActive()
+        AnimeBackup.restore(context, backupAnime)
+
+        val progress = restoreProgress.incrementAndFetch()
+        notifier.showRestoreProgress(
+            context.stringResource(MR.strings.label_anime),
             progress,
             restoreAmount,
             isSync,
