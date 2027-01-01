@@ -236,7 +236,11 @@ fun AnimeDetail(
                 )
             }
             val current = detail
-            if (error != null) {
+            if (source is MissingAnimeSource) {
+                item {
+                    Text("Ekstensi tidak terpasang. Hanya unduhan yang bisa diputar.", Modifier.padding(16.dp))
+                }
+            } else if (error != null) {
                 item {
                     TextButton(onClick = { retry++ }) { Text("Gagal: $error. Coba lagi") }
                 }
@@ -287,7 +291,9 @@ fun AnimeDetail(
                         chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
                         chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
                         // Tekan lama untuk memilih server, kualitas, atau pemutar luar
-                        onLongClick = { if (!downloadedOnly) playing = episode },
+                        onLongClick = {
+                            if (!downloadedOnly && source !is MissingAnimeSource) playing = episode
+                        },
                         onClick = { watch(episode) },
                         onDownloadClick = { action ->
                             if (action == ChapterDownloadAction.START || action == ChapterDownloadAction.START_NOW) {

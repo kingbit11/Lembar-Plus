@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 
 ## [Unreleased]
 ### Fixed
+- Downloaded episodes can be opened from the anime library after their extension is removed
 - The anime player reopens at the same episode after Android closes the app in the background
 - Leaving the screen no longer cancels an anime extension install, and the download shows its progress
 - Anime watch position is now saved every few seconds, not only on pause

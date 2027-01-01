@@ -252,6 +252,8 @@ fun AnimeExtensionsScreen() {
                     browse.waiting = saved
                     Toast.makeText(context, "Memuat ekstensi…", Toast.LENGTH_SHORT).show()
                 }
+                AnimeDownloads.episodes(context, saved).isNotEmpty() ->
+                    browse.openSaved(MissingAnimeSource(saved.sourceId), saved.toSAnime())
                 else -> Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
             }
         }
@@ -275,8 +277,12 @@ fun AnimeExtensionsScreen() {
                     onOpenSeason = { browse.stack.add(it) },
                     onBack = browse::back,
                     onSearch = {
-                        browse.stack.clear()
-                        browse.search(it)
+                        if (source is MissingAnimeSource) {
+                            Toast.makeText(context, source.name, Toast.LENGTH_SHORT).show()
+                        } else {
+                            browse.stack.clear()
+                            browse.search(it)
+                        }
                     },
                 )
             }
