@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -161,11 +162,14 @@ internal class MirrorResolver(private val source: AnimeHttpSource) {
 
         // Server 720p ke atas (atau tanpa label) dulu; kualitas rendah dan tautan unduhan belakangan
         val (first, later) = servers.partition { (it.quality ?: 720) >= 720 }
-        for (batch in listOf(first, later)) {
-            coroutineScope {
-                batch.forEach { launch { attempt(it.label, it.quality, it.embed) } }
+        // Batas total, agar satu server yang macet tidak menahan semuanya
+        withTimeoutOrNull(90_000) {
+            for (batch in listOf(first, later)) {
+                coroutineScope {
+                    batch.forEach { launch { attempt(it.label, it.quality, it.embed) } }
+                }
             }
-        }
+        } ?: failures.add("batas waktu 90 detik")
 
         if (found.isEmpty()) {
             try {

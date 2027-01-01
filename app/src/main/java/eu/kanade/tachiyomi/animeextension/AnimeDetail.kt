@@ -1,34 +1,77 @@
 package eu.kanade.tachiyomi.animeextension
 
-import android.content.Intent
-import androidx.compose.material3.FilterChip
-import androidx.compose.runtime.saveable.rememberSaveable
-import java.io.File
-import kotlinx.serialization.json.Json
 import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.text.format.DateUtils
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import eu.kanade.presentation.components.AppBar
 import eu.kanade.presentation.manga.components.ChapterDownloadAction
 import eu.kanade.presentation.manga.components.ExpandableMangaDescription
 import eu.kanade.presentation.manga.components.MangaActionRow
 import eu.kanade.presentation.manga.components.MangaChapterListItem
 import eu.kanade.presentation.manga.components.MangaInfoBox
+import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.model.FetchType
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.data.download.model.Download
 import eu.kanade.tachiyomi.ui.webview.WebViewActivity
 import eu.kanade.tachiyomi.util.system.copyToClipboard
-import mihon.app.di.appGraph
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
+import kotlinx.serialization.json.Json
+import mihon.app.di.appGraph
 import mihon.icons.materialsymbols.MaterialSymbols
 import mihon.icons.materialsymbols.roundedfilled.PlayArrow
 import tachiyomi.domain.library.service.LibraryPreferences
@@ -36,46 +79,7 @@ import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaStatus
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.presentation.core.util.collectAsState
-import android.text.format.DateUtils
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import eu.kanade.tachiyomi.animesource.AnimeSource
-import eu.kanade.tachiyomi.animesource.model.FetchType
-import eu.kanade.tachiyomi.animesource.model.SAnime
-import eu.kanade.tachiyomi.animesource.model.SEpisode
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.DateFormat
 import java.util.Date
 
@@ -134,6 +138,8 @@ fun AnimeDetail(
     val visible = if (downloadedOnly) listed.filter { entry.episodeKey(it) in finished } else listed
     val order = remember(visible) { watchOrder(visible) }
     var oldestFirst by rememberSaveable { mutableStateOf(false) }
+    // null = tidak sedang memilih
+    var chosen by remember { mutableStateOf<Set<String>?>(null) }
     var hideWatched by rememberSaveable { mutableStateOf(false) }
     val rows = (if (oldestFirst) order else visible)
         .filter { !hideWatched || WatchProgress.read(context, entry.episodeKey(it)) >= 0 }
@@ -297,11 +303,12 @@ fun AnimeDetail(
                 if (current.episodes.isNotEmpty()) {
                     item {
                         Row(
-                            modifier = Modifier.padding(horizontal = 16.dp),
+                            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             FilterChip(oldestFirst, { oldestFirst = !oldestFirst }, { Text("Terlama dulu") })
                             FilterChip(hideWatched, { hideWatched = !hideWatched }, { Text("Belum ditonton") })
+                            FilterChip(chosen != null, { chosen = if (chosen == null) emptySet() else null }, { Text("Pilih") })
                             (source as? AnimeHttpSource)?.let { http ->
                                 TextButton(
                                     onClick = {
@@ -340,7 +347,7 @@ fun AnimeDetail(
                         thumbnailRatio = 1f,
                         read = position < 0,
                         bookmark = false,
-                        selected = false,
+                        selected = chosen?.contains(key) == true,
                         downloadIndicatorEnabled = true,
                         downloadStateProvider = { download?.first ?: Download.State.NOT_DOWNLOADED },
                         downloadProgressProvider = { download?.second ?: 0 },
@@ -348,9 +355,21 @@ fun AnimeDetail(
                         chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.ToggleRead,
                         // Tekan lama untuk memilih server, kualitas, atau pemutar luar
                         onLongClick = {
-                            if (!downloadedOnly && source !is MissingAnimeSource) playing = episode
+                            val picked = chosen
+                            if (picked != null) {
+                                chosen = if (key in picked) picked - key else picked + key
+                            } else if (!downloadedOnly && source !is MissingAnimeSource) {
+                                playing = episode
+                            }
                         },
-                        onClick = { watch(episode) },
+                        onClick = {
+                            val picked = chosen
+                            if (picked == null) {
+                                watch(episode)
+                            } else {
+                                chosen = if (key in picked) picked - key else picked + key
+                            }
+                        },
                         onDownloadClick = { action ->
                             if (action == ChapterDownloadAction.START || action == ChapterDownloadAction.START_NOW) {
                                 AnimeDownloads.queue(context, source, entry, episode)
@@ -371,7 +390,27 @@ fun AnimeDetail(
         // Lanjutkan episode pertama yang belum selesai
         val next = order
             .firstOrNull { WatchProgress.read(context, entry.episodeKey(it)) >= 0 }
-        if (next != null) {
+        chosen?.let { picked ->
+            BackHandler { chosen = null }
+            fun mark(watched: Boolean) {
+                WatchProgress.mark(context, picked.toList(), watched)
+                chosen = null
+            }
+            Surface(
+                tonalElevation = 3.dp,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(bottom = contentPadding.calculateBottomPadding()),
+            ) {
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(8.dp)) {
+                    TextButton(onClick = { chosen = rows.map { entry.episodeKey(it) }.toSet() }) { Text("Semua") }
+                    TextButton(enabled = picked.isNotEmpty(), onClick = { mark(true) }) { Text("Sudah ditonton") }
+                    TextButton(enabled = picked.isNotEmpty(), onClick = { mark(false) }) { Text("Belum ditonton") }
+                    TextButton(onClick = { chosen = null }) { Text("Batal") }
+                }
+            }
+        }
+        if (next != null && chosen == null) {
             ExtendedFloatingActionButton(
                 text = { Text("Mulai") },
                 icon = { Icon(MaterialSymbols.RoundedFilled.PlayArrow, contentDescription = null) },

@@ -25,6 +25,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Damaged anime data is no longer silently replaced with an empty list
 
 ### Changed
+- Select several anime episodes to mark them watched or unwatched, see new-episode counts in the anime library, and stop slow video servers after 90 seconds
 - Anime player buttons moved to the bottom bar without the bright background, and “Lewati intro” shows on its own at the bottom right
 - Redesign Lembar with indigo and amber colors, card lists, a tiled More screen, grouped updates and five library recommendations ([@kingbit11](https://github.com/kingbit11))
 

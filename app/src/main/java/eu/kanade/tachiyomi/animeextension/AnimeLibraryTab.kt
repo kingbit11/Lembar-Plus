@@ -1,12 +1,11 @@
 package eu.kanade.tachiyomi.animeextension
 
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -15,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +30,7 @@ import eu.kanade.presentation.library.components.MangaCompactGridItem
 import eu.kanade.tachiyomi.data.download.model.Download
 import mihon.app.di.appGraph
 import tachiyomi.domain.manga.model.MangaCover
+import tachiyomi.presentation.core.components.Badge
 import tachiyomi.presentation.core.util.collectAsState
 
 @Composable
@@ -47,6 +48,7 @@ fun AnimeLibraryTab(
     val categories = AnimeCategories.all(context)
     var query by rememberSaveable { mutableStateOf("") }
     var byTitle by rememberSaveable { mutableStateOf(false) }
+    val updates = AnimeUpdates.read(context)
     val downloads = AnimeDownloads.read(context)
     val statuses by rememberDownloadStatuses(downloads)
     // Unduhan gagal atau belum selesai tidak dihitung
@@ -114,6 +116,15 @@ fun AnimeLibraryTab(
                 onClick = { onOpen(anime) },
                 onLongClick = { selected = anime },
                 title = anime.title,
+                // Jumlah episode baru yang belum ditonton
+                coverBadgeStart = {
+                    val count = updates
+                        .filter { it.anime.sourceId == anime.sourceId && it.anime.url == anime.url }
+                        .flatMap { it.urls }
+                        .distinct()
+                        .count { WatchProgress.read(context, anime.episodeKey(it)) >= 0 }
+                    if (count > 0) Badge(text = count.toString())
+                },
             )
         }
     }
