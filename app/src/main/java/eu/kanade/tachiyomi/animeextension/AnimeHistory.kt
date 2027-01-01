@@ -36,10 +36,19 @@ object WatchHistory {
     fun add(context: Context, entry: HistoryEntry) {
         if (context.appGraph.basePreferences.incognitoMode.get()) return
         val others = read(context).filterNot {
-            it.anime.sourceId == entry.anime.sourceId && it.anime.url == entry.anime.url
+            it.anime.sourceId == entry.anime.sourceId && it.anime.url == entry.anime.url &&
+                it.episodeName == entry.episodeName
         }
-        write(context, (listOf(entry) + others).take(100))
+        write(context, (listOf(entry) + others).take(300))
     }
+
+    fun move(context: Context, from: SavedAnime, to: SavedAnime, names: Map<String, String>) = write(
+        context,
+        read(context).map {
+            if (it.anime.sourceId != from.sourceId || it.anime.url != from.url) return@map it
+            it.copy(anime = to, episodeName = names[it.episodeName] ?: it.episodeName)
+        },
+    )
 
     fun remove(context: Context, entry: HistoryEntry) = write(context, read(context) - entry)
 

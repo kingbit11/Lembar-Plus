@@ -310,7 +310,15 @@ fun AnimeExtensionsScreen() {
                 library,
                 onDone = { browse.overlay = null },
             )
-            overlay is AnimePage.Search -> AnimeGlobalSearch(contentPadding, enabled, overlay.state) { owner, picked ->
+            overlay is AnimePage.Search -> AnimeGlobalSearch(
+                contentPadding,
+                enabled,
+                overlay.state,
+                onSeeAll = { owner ->
+                    browse.open(owner)
+                    browse.search(overlay.state.submitted)
+                },
+            ) { owner, picked ->
                 browse.openSaved(owner, picked)
             }
             browse.tab == 0 -> AnimeLibraryTab(contentPadding, library, list, openSaved, openSaved)

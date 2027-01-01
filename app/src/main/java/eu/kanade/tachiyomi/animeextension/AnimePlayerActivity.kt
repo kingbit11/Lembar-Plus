@@ -89,6 +89,13 @@ object WatchProgress {
         version++
     }
 
+    fun copy(context: Context, from: String, to: String) {
+        val value = preferences(context).getLong(from, 0L)
+        if (value == 0L) return
+        preferences(context).edit().putLong(to, value).apply()
+        version++
+    }
+
     fun read(context: Context, key: String): Long {
         version
         return preferences(context).getLong(key, 0L)

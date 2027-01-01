@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension
 
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.Semaphore
@@ -152,13 +153,13 @@ object AnimeUpdates {
             val limit = Semaphore(4)
             val lock = Mutex()
             val failed = AtomicInteger()
-            library.filterNot { it.seasons }.map { saved ->
+            library.map { saved ->
                 launch {
                     limit.withPermit {
                         try {
                             val source = checkNotNull(sources.firstOrNull { it.id == saved.sourceId })
                             val episodes =
-                                source.getAnimeEpisodeUpdate(saved.toSAnime(), emptyList(), false, true).episodes
+                                fetch(source, saved)
                             lock.withLock { record(app, saved, episodes) }
                         } catch (e: CancellationException) {
                             throw e
@@ -171,6 +172,50 @@ object AnimeUpdates {
             result = if (failed.get() > 0) "${failed.get()} anime gagal diperiksa" else "Selesai diperiksa"
             checking = false
         }
+    }
+
+    /** Anime bermusim: gabungan episode semua musim. */
+    suspend fun fetch(source: AnimeSource, anime: SavedAnime): List<SEpisode> {
+        val entries = if (anime.seasons) {
+            source.getAnimeSeasonUpdate(anime.toSAnime(), emptyList(), false, true).seasons
+        } else {
+            listOf(anime.toSAnime())
+        }
+        return entries.flatMap { source.getAnimeEpisodeUpdate(it, emptyList(), false, true).episodes }
+    }
+
+    /** Dipakai pemeriksaan otomatis; mengembalikan judul yang punya episode baru. */
+    suspend fun checkInBackground(context: Context, library: List<SavedAnime>): List<String> {
+        val limit = Semaphore(4)
+        val lock = Mutex()
+        val found = mutableListOf<String>()
+        coroutineScope {
+            library.forEach { saved ->
+                launch {
+                    limit.withPermit {
+                        try {
+                            val source = AnimeExtensionLoader.httpSource(context, saved.sourceId) ?: return@withPermit
+                            val episodes = fetch(source, saved)
+                            lock.withLock { if (record(context, saved, episodes)) found += saved.title }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Throwable) {
+                            logcat(LogPriority.WARN, e) { "Gagal memeriksa: ${saved.title}" }
+                        }
+                    }
+                }
+            }
+        }
+        return found
+    }
+
+    fun move(context: Context, from: SavedAnime, to: SavedAnime) {
+        val all = read(context).map {
+            if (it.anime.sourceId != from.sourceId || it.anime.url != from.url) return@map it
+            it.copy(anime = to, urls = emptyList())
+        }
+        preferences(context).edit().putString("entries", Json.encodeToString(all)).apply()
+        version++
     }
 
     fun refresh() {
@@ -187,13 +232,11 @@ object AnimeUpdates {
      * [episodes] null berarti daftarnya belum dimuat, jadi diambil dari sumber.
      */
     fun setBaseline(context: Context, anime: SavedAnime, episodes: List<SEpisode>?) {
-        if (anime.seasons) return
         scope.launch {
             try {
                 val current = episodes
-                    ?: AnimeExtensionLoader.httpSource(context, anime.sourceId)
-                        ?.getAnimeEpisodeUpdate(anime.toSAnime(), emptyList(), false, true)
-                        ?.episodes
+                    ?.takeUnless { anime.seasons }
+                    ?: AnimeExtensionLoader.httpSource(context, anime.sourceId)?.let { fetch(it, anime) }
                     ?: return@launch
                 val urls = current.map { it.url }.toSet()
                 preferences(context).edit().putStringSet(knownKey(anime), urls).apply()
@@ -206,19 +249,20 @@ object AnimeUpdates {
     }
 
     /** Mencatat episode yang ada sekarang; yang belum pernah tercatat masuk ke Pembaruan. */
-    fun record(context: Context, anime: SavedAnime, episodes: List<SEpisode>) {
-        if (episodes.isEmpty()) return
+    fun record(context: Context, anime: SavedAnime, episodes: List<SEpisode>): Boolean {
+        if (episodes.isEmpty()) return false
         val key = knownKey(anime)
         val known = preferences(context).getStringSet(key, null)
         val fresh = if (known == null) emptyList() else episodes.filter { it.url !in known }
         preferences(context).edit().putStringSet(key, episodes.map { it.url }.toSet()).apply()
-        if (fresh.isEmpty()) return
+        if (fresh.isEmpty()) return false
 
         // Satu catatan per pemeriksaan, supaya tanggalnya tidak ikut bergeser
         val update = AnimeUpdate(anime, fresh.map { it.name }, System.currentTimeMillis(), fresh.map { it.url })
         val all = (listOf(update) + read(context)).take(100)
         preferences(context).edit().putString("entries", Json.encodeToString(all)).apply()
         version++
+        return true
     }
 }
 

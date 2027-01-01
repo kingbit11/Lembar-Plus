@@ -71,6 +71,7 @@ fun AnimeGlobalSearch(
     contentPadding: PaddingValues,
     sources: List<AnimeSource>,
     state: AnimeSearchState,
+    onSeeAll: ((AnimeSource) -> Unit)? = null,
     onPick: (AnimeSource, SAnime) -> Unit,
 ) {
     LaunchedEffect(state.submitted, sources.size, state.attempt) {
@@ -125,6 +126,11 @@ fun AnimeGlobalSearch(
                     Text(source.name, Modifier.padding(16.dp), style = MaterialTheme.typography.titleSmall)
                     val result = state.results[source.id]
                     val animes = result?.getOrNull()
+                    if (onSeeAll != null && !animes.isNullOrEmpty()) {
+                        TextButton(onClick = { onSeeAll(source) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text("Lihat semua")
+                        }
+                    }
                     when {
                         result == null -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
                         animes == null -> TextButton(
@@ -191,6 +197,7 @@ fun AnimeMigrateSearch(
                     onClick = {
                         val category = AnimeCategories.of(context, from)
                         library.replace(from, to)
+                        AnimeMigration.move(context, from, to)
                         AnimeCategories.assign(context, to, category)
                         target = null
                         onDone()

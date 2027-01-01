@@ -80,8 +80,8 @@ object AnimeBackup {
             file == "anime_history" && key == "entries" ->
                 mergeLists<HistoryEntry>(preferences, key, backup) { all ->
                     all.sortedByDescending { it.watchedAt }
-                        .distinctBy { it.anime.sourceId to it.anime.url }
-                        .take(100)
+                        .distinctBy { Triple(it.anime.sourceId, it.anime.url, it.episodeName) }
+                        .take(300)
                 }
             file == "anime_updates" && key == "entries" ->
                 mergeLists<AnimeUpdate>(preferences, key, backup) { all ->
