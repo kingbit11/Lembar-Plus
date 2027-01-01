@@ -102,3 +102,5 @@
 -dontwarn javax.script.**
 -dontwarn javax.lang.model.**
 -dontwarn jdk.dynalink.**
+
+-dontwarn org.json.**

@@ -468,3 +468,7 @@ dependencies {
     implementation("com.github.Blatzar:NiceHttp:0.4.18")
     implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.13.1")
 }
+
+configurations.configureEach {
+    exclude(group = "org.json", module = "json")
+}
