@@ -28,7 +28,7 @@ internal fun <T> SharedPreferences.readList(key: String, item: KSerializer<T>): 
     }
 }
 
-private fun <T> salvageList(raw: String, item: KSerializer<T>): List<T> {
+private fun <T> SharedPreferences.salvageList(raw: String, item: KSerializer<T>): List<T> {
     val elements = try {
         animeJson.parseToJsonElement(raw).jsonArray
     } catch (e: IllegalArgumentException) {
