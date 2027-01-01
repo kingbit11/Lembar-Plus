@@ -1,0 +1,14 @@
+--- a/app/src/main/java/eu/kanade/presentation/library/components/RecommendationBanner.kt
++++ b/app/src/main/java/eu/kanade/presentation/library/components/RecommendationBanner.kt
+@@ -97,7 +97,10 @@
+     LaunchedEffect(items.size) {
+         while (items.size > 1) {
+             delay(4_000)
+-            if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % items.size)
++            // Banner bisa sudah tersusun tetapi belum digambar (mis. sesudah pustaka terisi dari cadangan).
++            // Menggeser pager tanpa halaman terlihat membuat aplikasi crash "List is empty"
++            if (pager.isScrollInProgress || pager.layoutInfo.visiblePagesInfo.isEmpty()) continue
++            pager.animateScrollToPage((pager.currentPage + 1) % items.size)
+         }
+     }
+     Column(modifier = Modifier.fillMaxWidth()) {
