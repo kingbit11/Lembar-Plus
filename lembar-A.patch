@@ -1,0 +1,1914 @@
+From fcb2b482a76f41568d6276e1add759f7a54466d6 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:22:49 +0000
+Subject: [PATCH 01/11] Keep unreadable anime data instead of overwriting it
+
+---
+ CHANGELOG.md                                  |  3 ++
+ .../animeextension/AnimeCategories.kt         |  4 +-
+ .../animeextension/AnimeDownloads.kt          |  4 +-
+ .../tachiyomi/animeextension/AnimeHistory.kt  |  4 +-
+ .../tachiyomi/animeextension/AnimeHome.kt     |  4 +-
+ .../tachiyomi/animeextension/AnimeLibrary.kt  |  4 +-
+ .../tachiyomi/animeextension/AnimeStorage.kt  | 46 +++++++++++++++++++
+ 7 files changed, 54 insertions(+), 15 deletions(-)
+ create mode 100644 app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStorage.kt
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 76d15f5..d64f311 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -11,6 +11,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ - `Other` - for technical stuff.
+ 
+ ## [Unreleased]
++### Fixed
++- Damaged anime data is no longer silently replaced with an empty list
++
+ ### Changed
+ - Redesign Lembar with indigo and amber colors, card lists, a tiled More screen, grouped updates and five library recommendations ([@kingbit11](https://github.com/kingbit11))
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeCategories.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeCategories.kt
+index a1dc357..403f6d7 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeCategories.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeCategories.kt
+@@ -34,9 +34,7 @@ object AnimeCategories {
+ 
+     fun all(context: Context): List<String> {
+         version
+-        return runCatching {
+-            Json.decodeFromString<List<String>>(preferences(context).getString("names", null) ?: "[]")
+-        }.getOrDefault(emptyList())
++        return preferences(context).readList("names")
+     }
+ 
+     fun of(context: Context, anime: SavedAnime): String? {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDownloads.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDownloads.kt
+index 9a77e27..e63056f 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDownloads.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDownloads.kt
+@@ -106,9 +106,7 @@ object AnimeDownloads {
+     fun read(context: Context): List<DownloadItem> {
+         val current = version
+         decoded?.takeIf { it.first == current }?.let { return it.second }
+-        return runCatching {
+-            Json.decodeFromString<List<DownloadItem>>(preferences(context).getString("items", null) ?: "[]")
+-        }.getOrDefault(emptyList()).also { decoded = current to it }
++        return preferences(context).readList<DownloadItem>("items").also { decoded = current to it }
+     }
+ 
+     private fun write(context: Context, items: List<DownloadItem>) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHistory.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHistory.kt
+index fcc6eb7..6f6d550 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHistory.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHistory.kt
+@@ -26,9 +26,7 @@ object WatchHistory {
+ 
+     fun read(context: Context): List<HistoryEntry> {
+         version
+-        return runCatching {
+-            Json.decodeFromString<List<HistoryEntry>>(preferences(context).getString("entries", null) ?: "[]")
+-        }.getOrDefault(emptyList())
++        return preferences(context).readList("entries")
+     }
+ 
+     fun add(context: Context, entry: HistoryEntry) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+index dccf03e..9d2a58e 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+@@ -124,9 +124,7 @@ object AnimeUpdates {
+ 
+     fun read(context: Context): List<AnimeUpdate> {
+         version
+-        return runCatching {
+-            Json.decodeFromString<List<AnimeUpdate>>(preferences(context).getString("entries", null) ?: "[]")
+-        }.getOrDefault(emptyList())
++        return preferences(context).readList("entries")
+     }
+ 
+     /** Mencatat episode yang ada sekarang; yang belum pernah tercatat masuk ke Pembaruan. */
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
+index 2ed48d8..9599eb4 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
+@@ -39,9 +39,7 @@ class AnimeLibrary(context: Context) {
+     var entries by mutableStateOf(load())
+         private set
+ 
+-    private fun load(): List<SavedAnime> = runCatching {
+-        Json.decodeFromString<List<SavedAnime>>(preferences.getString("entries", null) ?: "[]")
+-    }.getOrDefault(emptyList())
++    private fun load(): List<SavedAnime> = preferences.readList("entries")
+ 
+     fun contains(sourceId: Long, url: String) = entries.any { it.sourceId == sourceId && it.url == url }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStorage.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStorage.kt
+new file mode 100644
+index 0000000..6f30a29
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStorage.kt
+@@ -0,0 +1,46 @@
++package eu.kanade.tachiyomi.animeextension
++
++import android.content.SharedPreferences
++import kotlinx.serialization.KSerializer
++import kotlinx.serialization.builtins.ListSerializer
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.jsonArray
++import kotlinx.serialization.serializer
++import logcat.LogPriority
++import tachiyomi.core.common.util.system.logcat
++
++internal val animeJson = Json { ignoreUnknownKeys = true }
++
++/**
++ * Daftar JSON di [key]. Kalau rusak, teks aslinya disalin dulu karena penyimpanan berikutnya menimpanya,
++ * lalu entri yang masih terbaca tetap dipakai.
++ */
++internal inline fun <reified T> SharedPreferences.readList(key: String): List<T> = readList(key, serializer<T>())
++
++internal fun <T> SharedPreferences.readList(key: String, item: KSerializer<T>): List<T> {
++    val raw = getString(key, null) ?: return emptyList()
++    return try {
++        animeJson.decodeFromString(ListSerializer(item), raw)
++    } catch (e: IllegalArgumentException) {
++        logcat(LogPriority.ERROR, e) { "Data anime rusak: $key" }
++        edit().putString("rusak|$key|${raw.hashCode()}", raw).apply()
++        salvageList(raw, item)
++    }
++}
++
++private fun <T> salvageList(raw: String, item: KSerializer<T>): List<T> {
++    val elements = try {
++        animeJson.parseToJsonElement(raw).jsonArray
++    } catch (e: IllegalArgumentException) {
++        logcat(LogPriority.ERROR, e) { "Data anime tidak bisa diurai sama sekali" }
++        return emptyList()
++    }
++    return elements.mapNotNull { element ->
++        try {
++            animeJson.decodeFromJsonElement(item, element)
++        } catch (e: IllegalArgumentException) {
++            logcat(LogPriority.WARN, e) { "Satu entri anime dilewati" }
++            null
++        }
++    }
++}
+-- 
+2.43.0
+
+
+From a0b806a7d2ad96a9164cfc0aa1da036985b26879 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:23:28 +0000
+Subject: [PATCH 02/11] Include anime data in backups
+
+---
+ CHANGELOG.md                                  |   1 +
+ .../tachiyomi/animeextension/AnimeBackup.kt   | 112 ++++++++++++++++++
+ .../tachiyomi/animeextension/AnimeBrowse.kt   |   4 +
+ .../animeextension/AnimeCategories.kt         |   4 +
+ .../tachiyomi/animeextension/AnimeHistory.kt  |   4 +
+ .../tachiyomi/animeextension/AnimeHome.kt     |   4 +
+ .../tachiyomi/animeextension/AnimeLibrary.kt  |  47 +++++---
+ .../animeextension/AnimePlayerActivity.kt     |   4 +
+ .../data/backup/create/BackupCreator.kt       |   2 +
+ .../data/backup/create/BackupOptions.kt       |  11 +-
+ .../tachiyomi/data/backup/models/Backup.kt    |   2 +
+ .../data/backup/restore/BackupRestorer.kt     |  21 ++++
+ .../data/backup/restore/RestoreOptions.kt     |  10 +-
+ .../moko-resources/base/strings.xml           |   1 +
+ 14 files changed, 208 insertions(+), 19 deletions(-)
+ create mode 100644 app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBackup.kt
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index d64f311..3fc712d 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- Anime library, history, watch progress, categories and updates are now included in backups
+ - Damaged anime data is no longer silently replaced with an empty list
+ 
+ ### Changed
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBackup.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBackup.kt
+new file mode 100644
+index 0000000..9b4bbd1
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBackup.kt
+@@ -0,0 +1,112 @@
++package eu.kanade.tachiyomi.animeextension
++
++import android.content.Context
++import android.content.SharedPreferences
++import eu.kanade.tachiyomi.data.backup.models.BackupPreference
++import eu.kanade.tachiyomi.data.backup.models.BackupSourcePreferences
++import eu.kanade.tachiyomi.data.backup.models.LongPreferenceValue
++import eu.kanade.tachiyomi.data.backup.models.StringPreferenceValue
++import eu.kanade.tachiyomi.data.backup.models.StringSetPreferenceValue
++
++/**
++ * Data anime untuk Backup, satu kelompok per berkas SharedPreferences. Unduhan tidak ikut karena file dan
++ * id-nya hanya berlaku di perangkat ini.
++ */
++object AnimeBackup {
++    private val FILES = listOf(
++        "anime_library",
++        "anime_history",
++        "anime_progress",
++        "anime_categories",
++        "anime_updates",
++        "anime_store",
++        "anime_browse",
++    )
++
++    fun create(context: Context): List<BackupSourcePreferences> = FILES.mapNotNull { file ->
++        val values = context.getSharedPreferences(file, Context.MODE_PRIVATE).all.mapNotNull { (key, value) ->
++            when (value) {
++                is String -> BackupPreference(key, StringPreferenceValue(value))
++                is Long -> BackupPreference(key, LongPreferenceValue(value))
++                is Set<*> -> BackupPreference(key, StringSetPreferenceValue(value.filterIsInstance<String>().toSet()))
++                else -> null
++            }
++        }
++        values.takeIf { it.isNotEmpty() }?.let { BackupSourcePreferences(file, it) }
++    }
++
++    /** Digabung dengan data yang sudah ada; tidak ada yang dihapus. */
++    fun restore(context: Context, backup: List<BackupSourcePreferences>) {
++        backup.filter { it.sourceKey in FILES }.forEach { group ->
++            val preferences = context.getSharedPreferences(group.sourceKey, Context.MODE_PRIVATE)
++            val editor = preferences.edit()
++            group.prefs.forEach { (key, value) ->
++                when (value) {
++                    is StringPreferenceValue -> {
++                        val merged = mergeText(preferences, group.sourceKey, key, value.value)
++                        editor.putString(key, merged)
++                    }
++                    is LongPreferenceValue -> {
++                        val current = preferences.getLong(key, 0L)
++                        // -1 berarti sudah selesai ditonton, jadi selalu menang
++                        val merged = if (current < 0 || value.value < 0) -1L else maxOf(current, value.value)
++                        editor.putLong(key, merged)
++                    }
++                    is StringSetPreferenceValue -> {
++                        val current = preferences.getStringSet(key, null).orEmpty()
++                        editor.putStringSet(key, current + value.value)
++                    }
++                    else -> Unit
++                }
++            }
++            editor.apply()
++        }
++
++        AnimeLibrary.refresh()
++        WatchHistory.refresh()
++        WatchProgress.refresh()
++        AnimeCategories.refresh()
++        AnimeUpdates.refresh()
++        AnimeSourceFilter.refresh()
++    }
++
++    private fun mergeText(preferences: SharedPreferences, file: String, key: String, backup: String): String {
++        val current = preferences.getString(key, null) ?: return backup
++        return when {
++            file == "anime_library" && key == "entries" ->
++                mergeLists<SavedAnime>(preferences, key, backup) { all ->
++                    all.distinctBy { it.sourceId to it.url }
++                }
++            file == "anime_history" && key == "entries" ->
++                mergeLists<HistoryEntry>(preferences, key, backup) { all ->
++                    all.sortedByDescending { it.watchedAt }
++                        .distinctBy { it.anime.sourceId to it.anime.url }
++                        .take(100)
++                }
++            file == "anime_updates" && key == "entries" ->
++                mergeLists<AnimeUpdate>(preferences, key, backup) { all ->
++                    all.sortedByDescending { it.foundAt }
++                        .distinctBy { Triple(it.anime.sourceId, it.anime.url, it.foundAt) }
++                        .take(100)
++                }
++            file == "anime_categories" && key == "names" ->
++                mergeLists<String>(preferences, key, backup) { it.distinct() }
++            // Nilai tunggal (kategori satu anime, URL toko): pilihan di perangkat ini dipertahankan
++            else -> current
++        }
++    }
++
++    private inline fun <reified T> mergeLists(
++        preferences: SharedPreferences,
++        key: String,
++        backup: String,
++        combine: (List<T>) -> List<T>,
++    ): String {
++        val restored = try {
++            animeJson.decodeFromString<List<T>>(backup)
++        } catch (e: IllegalArgumentException) {
++            emptyList()
++        }
++        return animeJson.encodeToString(combine(preferences.readList<T>(key) + restored))
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+index 194051b..89e765f 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+@@ -227,6 +227,10 @@ object AnimeSourceFilter {
+     private fun preferences(context: Context) =
+         context.getSharedPreferences("anime_browse", Context.MODE_PRIVATE)
+ 
++    fun refresh() {
++        version++
++    }
++
+     fun disabled(context: Context): Set<String> {
+         version
+         return preferences(context).getStringSet("disabled", null).orEmpty().toSet()
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeCategories.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeCategories.kt
+index 403f6d7..ec949c1 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeCategories.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeCategories.kt
+@@ -30,6 +30,10 @@ object AnimeCategories {
+     private fun preferences(context: Context) =
+         context.getSharedPreferences("anime_categories", Context.MODE_PRIVATE)
+ 
++    fun refresh() {
++        version++
++    }
++
+     private fun key(anime: SavedAnime) = "of|${anime.sourceId}|${anime.url}"
+ 
+     fun all(context: Context): List<String> {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHistory.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHistory.kt
+index 6f6d550..43f6a81 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHistory.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHistory.kt
+@@ -24,6 +24,10 @@ object WatchHistory {
+     private fun preferences(context: Context) =
+         context.getSharedPreferences("anime_history", Context.MODE_PRIVATE)
+ 
++    fun refresh() {
++        version++
++    }
++
+     fun read(context: Context): List<HistoryEntry> {
+         version
+         return preferences(context).readList("entries")
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+index 9d2a58e..ae5d535 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+@@ -122,6 +122,10 @@ object AnimeUpdates {
+     private fun preferences(context: Context) =
+         context.getSharedPreferences("anime_updates", Context.MODE_PRIVATE)
+ 
++    fun refresh() {
++        version++
++    }
++
+     fun read(context: Context): List<AnimeUpdate> {
+         version
+         return preferences(context).readList("entries")
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
+index 9599eb4..af2fd74 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
+@@ -1,8 +1,9 @@
+ package eu.kanade.tachiyomi.animeextension
+ 
+ import android.content.Context
++import androidx.compose.runtime.derivedStateOf
+ import androidx.compose.runtime.getValue
+-import androidx.compose.runtime.mutableStateOf
++import androidx.compose.runtime.mutableIntStateOf
+ import androidx.compose.runtime.setValue
+ import eu.kanade.tachiyomi.animesource.model.FetchType
+ import eu.kanade.tachiyomi.animesource.model.SAnime
+@@ -36,31 +37,43 @@ data class SavedAnime(
+ class AnimeLibrary(context: Context) {
+     private val preferences = context.getSharedPreferences("anime_library", Context.MODE_PRIVATE)
+ 
+-    var entries by mutableStateOf(load())
+-        private set
+-
+-    private fun load(): List<SavedAnime> = preferences.readList("entries")
++    // Diturunkan dari penyimpanan supaya ikut berubah setelah Backup dipulihkan
++    val entries: List<SavedAnime> by derivedStateOf {
++        version
++        preferences.readList<SavedAnime>("entries")
++    }
+ 
+     fun contains(sourceId: Long, url: String) = entries.any { it.sourceId == sourceId && it.url == url }
+ 
+     fun toggle(entry: SavedAnime) {
+-        entries = if (contains(entry.sourceId, entry.url)) {
+-            entries.filterNot { it.sourceId == entry.sourceId && it.url == entry.url }
+-        } else {
+-            entries + entry
+-        }
+-        save()
++        save(
++            if (contains(entry.sourceId, entry.url)) {
++                entries.filterNot { it.sourceId == entry.sourceId && it.url == entry.url }
++            } else {
++                entries + entry
++            },
++        )
+     }
+ 
+     /** Dipakai saat migrasi sumber; posisi di pustaka tetap. */
+     fun replace(from: SavedAnime, to: SavedAnime) {
+-        entries = entries
+-            .map { if (it.sourceId == from.sourceId && it.url == from.url) to else it }
+-            .distinctBy { it.sourceId to it.url }
+-        save()
++        save(
++            entries
++                .map { if (it.sourceId == from.sourceId && it.url == from.url) to else it }
++                .distinctBy { it.sourceId to it.url },
++        )
+     }
+ 
+-    private fun save() {
+-        preferences.edit().putString("entries", Json.encodeToString(entries)).apply()
++    private fun save(updated: List<SavedAnime>) {
++        preferences.edit().putString("entries", Json.encodeToString(updated)).apply()
++        refresh()
++    }
++
++    companion object {
++        private var version by mutableIntStateOf(0)
++
++        fun refresh() {
++            version++
++        }
+     }
+ }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+index 051e8a2..a813cac 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+@@ -49,6 +49,10 @@ object WatchProgress {
+     private fun preferences(context: Context) =
+         context.getSharedPreferences("anime_progress", Context.MODE_PRIVATE)
+ 
++    fun refresh() {
++        version++
++    }
++
+     fun read(context: Context, key: String): Long {
+         version
+         return preferences(context).getLong(key, 0L)
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/backup/create/BackupCreator.kt b/app/src/main/java/eu/kanade/tachiyomi/data/backup/create/BackupCreator.kt
+index 727c2d0..85ab3ae 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/backup/create/BackupCreator.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/backup/create/BackupCreator.kt
+@@ -7,6 +7,7 @@ import dev.zacsweers.metro.Assisted
+ import dev.zacsweers.metro.AssistedFactory
+ import dev.zacsweers.metro.AssistedInject
+ import eu.kanade.tachiyomi.BuildConfig
++import eu.kanade.tachiyomi.animeextension.AnimeBackup
+ import eu.kanade.tachiyomi.data.backup.BackupFileValidator
+ import eu.kanade.tachiyomi.data.backup.BackupWriter
+ import eu.kanade.tachiyomi.data.backup.create.creators.CategoriesBackupCreator
+@@ -113,6 +114,7 @@ class BackupCreator(
+                             backupPreferences = backupAppPreferences(options),
+                             backupExtensionStores = backupExtensionStores(options),
+                             backupSourcePreferences = backupSourcePreferences(options),
++                            backupAnime = if (options.anime) AnimeBackup.create(context) else emptyList(),
+                         ),
+                     )
+                     if (writer.isEmpty) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/backup/create/BackupOptions.kt b/app/src/main/java/eu/kanade/tachiyomi/data/backup/create/BackupOptions.kt
+index 3639a01..6c8d816 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/backup/create/BackupOptions.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/backup/create/BackupOptions.kt
+@@ -14,6 +14,7 @@ data class BackupOptions(
+     val extensionStores: Boolean = true,
+     val sourceSettings: Boolean = true,
+     val privateSettings: Boolean = false,
++    val anime: Boolean = true,
+ ) {
+ 
+     fun asBooleanArray() = booleanArrayOf(
+@@ -27,9 +28,10 @@ data class BackupOptions(
+         extensionStores,
+         sourceSettings,
+         privateSettings,
++        anime,
+     )
+ 
+-    fun canCreate() = libraryEntries || categories || appSettings || extensionStores || sourceSettings
++    fun canCreate() = libraryEntries || categories || appSettings || extensionStores || sourceSettings || anime
+ 
+     companion object {
+         val libraryOptions = listOf(
+@@ -67,6 +69,11 @@ data class BackupOptions(
+                 setter = { options, enabled -> options.copy(readEntries = enabled) },
+                 enabled = { it.libraryEntries },
+             ),
++            Entry(
++                label = MR.strings.label_anime,
++                getter = BackupOptions::anime,
++                setter = { options, enabled -> options.copy(anime = enabled) },
++            ),
+         )
+ 
+         val settingsOptions = listOf(
+@@ -104,6 +111,8 @@ data class BackupOptions(
+             extensionStores = array[7],
+             sourceSettings = array[8],
+             privateSettings = array[9],
++            // Pekerjaan yang dijadwalkan versi lama belum punya isian ini
++            anime = array.getOrElse(10) { true },
+         )
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/backup/models/Backup.kt b/app/src/main/java/eu/kanade/tachiyomi/data/backup/models/Backup.kt
+index 0c021d3..fa3ba5b 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/backup/models/Backup.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/backup/models/Backup.kt
+@@ -12,4 +12,6 @@ data class Backup(
+     @ProtoNumber(104) var backupPreferences: List<BackupPreference> = emptyList(),
+     @ProtoNumber(105) var backupSourcePreferences: List<BackupSourcePreferences> = emptyList(),
+     @ProtoNumber(106) var backupExtensionStores: List<BackupExtensionStore> = emptyList(),
++    // Khusus Lembar Plus; nomornya jauh di atas milik Mihon supaya tidak bentrok
++    @ProtoNumber(900) var backupAnime: List<BackupSourcePreferences> = emptyList(),
+ )
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/BackupRestorer.kt b/app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/BackupRestorer.kt
+index 082db99..ccb7771 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/BackupRestorer.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/BackupRestorer.kt
+@@ -5,6 +5,7 @@ import android.net.Uri
+ import dev.zacsweers.metro.Assisted
+ import dev.zacsweers.metro.AssistedFactory
+ import dev.zacsweers.metro.AssistedInject
++import eu.kanade.tachiyomi.animeextension.AnimeBackup
+ import eu.kanade.tachiyomi.data.backup.BackupDecoder
+ import eu.kanade.tachiyomi.data.backup.BackupNotifier
+ import eu.kanade.tachiyomi.data.backup.models.BackupCategory
+@@ -127,6 +128,9 @@ class BackupRestorer(
+         if (options.sourceSettings) {
+             restoreAmount += 1
+         }
++        if (options.anime) {
++            restoreAmount += 1
++        }
+ 
+         coroutineScope {
+             val restoreCategoriesJob = if (options.categories) {
+@@ -154,6 +158,9 @@ class BackupRestorer(
+             if (options.extensionStores) {
+                 restoreExtensionStores(backup.backupExtensionStores)
+             }
++            if (options.anime) {
++                restoreAnime(backup.backupAnime)
++            }
+ 
+             // TODO: optionally trigger online library + tracker update
+         }
+@@ -261,6 +268,20 @@ class BackupRestorer(
+         )
+     }
+ 
++    @IgnorableReturnValue
++    private fun CoroutineScope.restoreAnime(backupAnime: List<BackupSourcePreferences>) = launch {
++        ensureActive()
++        AnimeBackup.restore(context, backupAnime)
++
++        val progress = restoreProgress.incrementAndFetch()
++        notifier.showRestoreProgress(
++            context.stringResource(MR.strings.label_anime),
++            progress,
++            restoreAmount,
++            isSync,
++        )
++    }
++
+     @IgnorableReturnValue
+     private fun CoroutineScope.restoreExtensionStores(
+         backupExtensionStores: List<BackupExtensionStore>,
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/RestoreOptions.kt b/app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/RestoreOptions.kt
+index 5ae73cd..f450810 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/RestoreOptions.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/data/backup/restore/RestoreOptions.kt
+@@ -9,6 +9,7 @@ data class RestoreOptions(
+     val appSettings: Boolean = true,
+     val extensionStores: Boolean = true,
+     val sourceSettings: Boolean = true,
++    val anime: Boolean = true,
+ ) {
+ 
+     fun asBooleanArray() = booleanArrayOf(
+@@ -17,9 +18,10 @@ data class RestoreOptions(
+         appSettings,
+         extensionStores,
+         sourceSettings,
++        anime,
+     )
+ 
+-    fun canRestore() = libraryEntries || categories || appSettings || extensionStores || sourceSettings
++    fun canRestore() = libraryEntries || categories || appSettings || extensionStores || sourceSettings || anime
+ 
+     companion object {
+         val options = listOf(
+@@ -28,6 +30,11 @@ data class RestoreOptions(
+                 getter = RestoreOptions::libraryEntries,
+                 setter = { options, enabled -> options.copy(libraryEntries = enabled) },
+             ),
++            Entry(
++                label = MR.strings.label_anime,
++                getter = RestoreOptions::anime,
++                setter = { options, enabled -> options.copy(anime = enabled) },
++            ),
+             Entry(
+                 label = MR.strings.categories,
+                 getter = RestoreOptions::categories,
+@@ -56,6 +63,7 @@ data class RestoreOptions(
+             appSettings = array[2],
+             extensionStores = array[3],
+             sourceSettings = array[4],
++            anime = array.getOrElse(5) { true },
+         )
+     }
+ 
+diff --git a/i18n/src/commonMain/moko-resources/base/strings.xml b/i18n/src/commonMain/moko-resources/base/strings.xml
+index f501ca4..bc737e1 100644
+--- a/i18n/src/commonMain/moko-resources/base/strings.xml
++++ b/i18n/src/commonMain/moko-resources/base/strings.xml
+@@ -25,6 +25,7 @@
+     <string name="label_settings">Settings</string>
+     <string name="label_download_queue">Download queue</string>
+     <string name="label_library">Library</string>
++    <string name="label_anime">Anime</string>
+     <string name="label_recent_updates">Updates</string>
+     <string name="label_upcoming">Upcoming</string>
+     <string name="label_recent_manga">History</string>
+-- 
+2.43.0
+
+
+From fcd9901b7fee2faa6b7ec391fdedc26da66a971b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:23:46 +0000
+Subject: [PATCH 03/11] Wait for anime extensions before opening a saved anime
+
+---
+ CHANGELOG.md                                  |  1 +
+ .../animeextension/AnimeExtensionsScreen.kt   | 29 +++++++++++++++----
+ 2 files changed, 25 insertions(+), 5 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3fc712d..fde988e 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- Opening a saved anime while extensions are still loading no longer says the extension is missing
+ - Anime library, history, watch progress, categories and updates are now included in backups
+ - Damaged anime data is no longer silently replaced with an empty list
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+index 09946ce..f375ba2 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+@@ -57,6 +57,9 @@ class AnimeBrowseViewModel : ViewModel() {
+     var overlay by mutableStateOf<AnimePage?>(null)
+     var browsePage = 0
+ 
++    // Anime yang diketuk sebelum ekstensinya selesai dimuat
++    var waiting: SavedAnime? = null
++
+     // Ekstensi baru membaca pengaturannya setelah dibuat ulang
+     private var sourceOutdated = false
+ 
+@@ -75,6 +78,7 @@ class AnimeBrowseViewModel : ViewModel() {
+     }
+ 
+     fun showTab(index: Int) {
++        waiting = null
+         showStore = false
+         overlay = null
+         source = null
+@@ -86,6 +90,7 @@ class AnimeBrowseViewModel : ViewModel() {
+     val stack = mutableStateListOf<SAnime>()
+ 
+     fun open(entry: AnimeSource, listing: AnimeListing = AnimeListing.Popular) {
++        waiting = null
+         fromLibrary = false
+         stack.clear()
+         filters = filtersOf(entry)
+@@ -221,7 +226,10 @@ fun AnimeExtensionsScreen() {
+             if (source == null && !browse.showStore && overlay == null) {
+                 AnimeNavigationBar(
+                     selected = browse.tab,
+-                    onSelect = { browse.tab = it },
++                    onSelect = {
++                        browse.waiting = null
++                        browse.tab = it
++                    },
+                     onSwitch = {
+                         SectionSwitch.comicTab = browse.tab
+                         navigator.pop()
+@@ -236,10 +244,21 @@ fun AnimeExtensionsScreen() {
+         val enabled = sources.filterNot { it.id.toString() in disabled }
+         val openSaved: (SavedAnime) -> Unit = { saved ->
+             val owner = sources.firstOrNull { it.id == saved.sourceId }
+-            if (owner == null) {
+-                Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
+-            } else {
+-                browse.openSaved(owner, saved.toSAnime())
++            when {
++                owner != null -> browse.openSaved(owner, saved.toSAnime())
++                // Dibuka sendiri begitu ekstensinya siap
++                list == null -> {
++                    browse.waiting = saved
++                    Toast.makeText(context, "Memuat ekstensi…", Toast.LENGTH_SHORT).show()
++                }
++                else -> Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
++            }
++        }
++        LaunchedEffect(list) {
++            val waiting = browse.waiting
++            if (list != null && waiting != null) {
++                browse.waiting = null
++                openSaved(waiting)
+             }
+         }
+         val bottom = PaddingValues(bottom = contentPadding.calculateBottomPadding())
+-- 
+2.43.0
+
+
+From c8139e2751eff8f339f7c4fb44f15aeeda4d8282 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:23:46 +0000
+Subject: [PATCH 04/11] Reload anime extensions only when they change
+
+---
+ CHANGELOG.md                                  |  1 +
+ .../animeextension/AnimeExtensionLoader.kt    | 43 +++++++++++++++----
+ .../animeextension/AnimeExtensionsScreen.kt   |  7 +--
+ 3 files changed, 40 insertions(+), 11 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index fde988e..26f6f6a 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- Anime extensions are no longer reloaded every time you return to the anime screen
+ - Opening a saved anime while extensions are still loading no longer says the extension is missing
+ - Anime library, history, watch progress, categories and updates are now included in backups
+ - Damaged anime data is no longer silently replaced with an empty list
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionLoader.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionLoader.kt
+index 03f6fed..a66d36b 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionLoader.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionLoader.kt
+@@ -50,17 +50,34 @@ object AnimeExtensionLoader {
+     private val lock = Mutex()
+ 
+     // null selama ekstensi belum pernah dimuat
++    @Volatile
+     private var httpSources: Map<Long, AnimeHttpSource>? = null
+ 
+-    suspend fun load(context: Context): List<AnimeExtension> = lock.withLock { scan(context) }
++    /** Hasil pemuatan terakhir; null selama belum pernah dimuat. */
++    @Volatile
++    var cached: List<AnimeExtension>? = null
++        private set
++
++    // Keadaan paket saat [cached] dibuat
++    private var cachedState: List<Any> = emptyList()
++
++    /** Kode ekstensi hanya dimuat ulang kalau paket atau kepercayaannya berubah, atau [force]. */
++    suspend fun load(context: Context, force: Boolean = false): List<AnimeExtension> =
++        lock.withLock { scan(context, force) }
+ 
+     /** Memuat ekstensi dulu kalau perlu, karena sampul bisa diminta sebelum layar anime siap. */
+-    suspend fun httpSource(context: Context, id: Long): AnimeHttpSource? = lock.withLock {
+-        if (httpSources == null) scan(context)
+-        httpSources?.get(id)
++    suspend fun httpSource(context: Context, id: Long): AnimeHttpSource? {
++        // Tanpa kunci kalau sudah ada, supaya sampul tidak antre di belakang pemindaian
++        httpSources?.get(id)?.let { return it }
++        return lock.withLock {
++            if (httpSources == null) scan(context, force = false)
++            httpSources?.get(id)
++        }
+     }
+ 
+-    private suspend fun scan(context: Context): List<AnimeExtension> = withContext(Dispatchers.IO) {
++    private class InstalledPackage(val info: PackageInfo, val signatureHash: String, val isTrusted: Boolean)
++
++    private suspend fun scan(context: Context, force: Boolean): List<AnimeExtension> = withContext(Dispatchers.IO) {
+         val stores = context.appGraph.extensionStoreRepository.getAllAsFlow().first()
+         val trustExtension = context.appGraph.trustExtension
+         val preferences = context.appGraph.sourcePreferences
+@@ -70,15 +87,25 @@ object AnimeExtensionLoader {
+         @Suppress("DEPRECATION")
+         val packages = context.packageManager.getInstalledPackages(FLAGS)
+ 
+-        packages
++        val installed = packages
+             .filter { pkg -> pkg.reqFeatures.orEmpty().any { it.name == FEATURE } }
+             .mapNotNull { pkg ->
+                 val signatures = ExtensionLoader.getSignatures(pkg).orEmpty()
+                 if (signatures.isEmpty()) return@mapNotNull null
+-                loadOne(context, pkg, signatures.last(), trustExtension.isTrusted(pkg, signatures, stores), hideNsfw)
++                InstalledPackage(pkg, signatures.last(), trustExtension.isTrusted(pkg, signatures, stores))
+             }
+-    }.also { extensions ->
++        val state = listOf<Any>(hideNsfw) +
++            installed.map { Triple(it.info.packageName, it.info.lastUpdateTime, it.isTrusted) }
++        val previous = cached
++        if (!force && previous != null && state == cachedState) return@withContext previous
++
++        val extensions = installed.mapNotNull {
++            loadOne(context, it.info, it.signatureHash, it.isTrusted, hideNsfw)
++        }
+         httpSources = extensions.flatMap { it.sources }.filterIsInstance<AnimeHttpSource>().associateBy { it.id }
++        cachedState = state
++        cached = extensions
++        extensions
+     }
+ 
+     private fun loadOne(
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+index f375ba2..d88dcfd 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+@@ -61,7 +61,8 @@ class AnimeBrowseViewModel : ViewModel() {
+     var waiting: SavedAnime? = null
+ 
+     // Ekstensi baru membaca pengaturannya setelah dibuat ulang
+-    private var sourceOutdated = false
++    var sourceOutdated = false
++        private set
+ 
+     fun expectNewSettings() {
+         sourceOutdated = true
+@@ -165,7 +166,7 @@ fun AnimeExtensionsScreen() {
+     val context = LocalContext.current
+     val navigator = LocalNavigator.current
+     val isTabletUi = isTabletUi()
+-    var extensions by remember { mutableStateOf<List<AnimeExtension>?>(null) }
++    var extensions by remember { mutableStateOf(AnimeExtensionLoader.cached) }
+     var reload by remember { mutableIntStateOf(0) }
+     var toTrust by remember { mutableStateOf<AnimeExtension?>(null) }
+     val browse = viewModel { AnimeBrowseViewModel() }
+@@ -178,8 +179,8 @@ fun AnimeExtensionsScreen() {
+     var confirmClearHistory by remember { mutableStateOf(false) }
+ 
+     LaunchedEffect(reload) {
+-        val loaded = AnimeExtensionLoader.load(context)
+         // reload masih 0 berarti layar ini baru diintip lewat gestur kembali, belum benar-benar dibuka
++        val loaded = AnimeExtensionLoader.load(context, force = reload > 0 && browse.sourceOutdated)
+         if (reload > 0) browse.refreshSource(loaded.flatMap { it.sources })
+         extensions = loaded
+     }
+-- 
+2.43.0
+
+
+From 7be81674d713cd07ccea60057ece3f6e16a5a138 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:24:07 +0000
+Subject: [PATCH 05/11] Hide the unread dot for watched anime episodes
+
+---
+ CHANGELOG.md                                  |  1 +
+ .../tachiyomi/animeextension/AnimeHome.kt     | 14 +++++++++----
+ .../tachiyomi/animeextension/AnimeLibrary.kt  |  4 +++-
+ .../tachiyomi/animeextension/AnimeTimeline.kt | 20 ++++++++++---------
+ 4 files changed, 25 insertions(+), 14 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 26f6f6a..4077229 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- The unread dot in anime updates disappears once the episode is watched
+ - Anime extensions are no longer reloaded every time you return to the anime screen
+ - Opening a saved anime while extensions are still loading no longer says the extension is missing
+ - Anime library, history, watch progress, categories and updates are now included in backups
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+index ae5d535..211bc81 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+@@ -114,6 +114,8 @@ data class AnimeUpdate(
+     val anime: SavedAnime,
+     val episodes: List<String>,
+     val foundAt: Long = 0,
++    // Alamat tiap episode, sejajar dengan [episodes]; kosong pada catatan lama
++    val urls: List<String> = emptyList(),
+ )
+ 
+ object AnimeUpdates {
+@@ -136,12 +138,13 @@ object AnimeUpdates {
+         if (episodes.isEmpty()) return
+         val key = "known|${anime.sourceId}|${anime.url}"
+         val known = preferences(context).getStringSet(key, null)
+-        val fresh = if (known == null) emptyList() else episodes.filter { it.url !in known }.map { it.name }
++        val fresh = if (known == null) emptyList() else episodes.filter { it.url !in known }
+         preferences(context).edit().putStringSet(key, episodes.map { it.url }.toSet()).apply()
+         if (fresh.isEmpty()) return
+ 
+         // Satu catatan per pemeriksaan, supaya tanggalnya tidak ikut bergeser
+-        val all = (listOf(AnimeUpdate(anime, fresh, System.currentTimeMillis())) + read(context)).take(100)
++        val update = AnimeUpdate(anime, fresh.map { it.name }, System.currentTimeMillis(), fresh.map { it.url })
++        val all = (listOf(update) + read(context)).take(100)
+         preferences(context).edit().putString("entries", Json.encodeToString(all)).apply()
+         version++
+     }
+@@ -195,8 +198,11 @@ fun AnimeUpdatesTab(
+         updates.groupBy { localDateOf(it.foundAt, timeZone) }.forEach { (date, group) ->
+             item { DateHeader(date) }
+             group.forEach { update ->
+-                items(update.episodes) { episode ->
+-                    AnimeUpdateRow(update.anime, episode) { onOpen(update.anime) }
++                items(update.episodes.withIndex().toList()) { (index, episode) ->
++                    // Catatan lama tidak menyimpan alamat, jadi titiknya tetap ditampilkan
++                    val url = update.urls.getOrNull(index)
++                    val watched = url != null && WatchProgress.read(context, update.anime.episodeKey(url)) < 0
++                    AnimeUpdateRow(update.anime, episode, unread = !watched) { onOpen(update.anime) }
+                 }
+             }
+         }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
+index af2fd74..6f7bd93 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
+@@ -30,7 +30,9 @@ data class SavedAnime(
+     }
+ 
+     /** Kunci progres tonton dan unduhan satu episode. */
+-    fun episodeKey(episode: SEpisode) = "$sourceId|$url|${episode.url}"
++    fun episodeKey(episode: SEpisode) = episodeKey(episode.url)
++
++    fun episodeKey(episodeUrl: String) = "$sourceId|$url|$episodeUrl"
+ }
+ 
+ /** Pustaka anime sederhana, disimpan di SharedPreferences. */
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeTimeline.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeTimeline.kt
+index 129b2cf..90eba8f 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeTimeline.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeTimeline.kt
+@@ -178,7 +178,7 @@ private fun AnimeHistoryRow(
+ 
+ /** Susunannya sama dengan baris pembaruan komik. */
+ @Composable
+-fun AnimeUpdateRow(anime: SavedAnime, episode: String, onOpen: () -> Unit) {
++fun AnimeUpdateRow(anime: SavedAnime, episode: String, unread: Boolean, onOpen: () -> Unit) {
+     Row(
+         modifier = Modifier
+             .fillMaxWidth()
+@@ -209,14 +209,16 @@ fun AnimeUpdateRow(anime: SavedAnime, episode: String, onOpen: () -> Unit) {
+                 style = MaterialTheme.typography.bodyMedium,
+             )
+             Row(verticalAlignment = Alignment.CenterVertically) {
+-                Icon(
+-                    imageVector = MaterialSymbols.RoundedFilled.Circle,
+-                    contentDescription = stringResource(MR.strings.unread),
+-                    modifier = Modifier
+-                        .height(8.dp)
+-                        .padding(end = 4.dp),
+-                    tint = MaterialTheme.colorScheme.primary,
+-                )
++                if (unread) {
++                    Icon(
++                        imageVector = MaterialSymbols.RoundedFilled.Circle,
++                        contentDescription = stringResource(MR.strings.unread),
++                        modifier = Modifier
++                            .height(8.dp)
++                            .padding(end = 4.dp),
++                        tint = MaterialTheme.colorScheme.primary,
++                    )
++                }
+                 Text(
+                     text = episode,
+                     maxLines = 1,
+-- 
+2.43.0
+
+
+From a49e2b7d7449c7792b38b1edebcdbb8b639354d9 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:24:07 +0000
+Subject: [PATCH 06/11] Record known episodes whenever an anime is saved
+
+---
+ CHANGELOG.md                                  |  1 +
+ .../tachiyomi/animeextension/AnimeDetail.kt   |  3 +-
+ .../tachiyomi/animeextension/AnimeHome.kt     | 32 ++++++++++++++++++-
+ .../tachiyomi/animeextension/AnimeLibrary.kt  | 20 ++++++------
+ 4 files changed, 44 insertions(+), 12 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 4077229..458412d 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- Anime saved by long press, from history or by migration now detect new episodes from the start
+ - The unread dot in anime updates disappears once the episode is watched
+ - Anime extensions are no longer reloaded every time you return to the anime screen
+ - Opening a saved anime while extensions are still loading no longer says the extension is missing
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+index cb55860..5c91a9e 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+@@ -190,8 +190,7 @@ fun AnimeDetail(
+                     nextUpdate = nextUpdate,
+                     isUserIntervalMode = false,
+                     onAddToLibraryClicked = {
+-                        library.toggle(entry)
+-                        detail?.takeUnless { it.offline }?.let { AnimeUpdates.record(context, entry, it.episodes) }
++                        library.toggle(entry, detail?.takeUnless { it.offline }?.episodes)
+                     },
+                     onWebViewClicked = (source as? AnimeHttpSource)?.let { http ->
+                         {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+index 211bc81..5d3f970 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeHome.kt
+@@ -32,12 +32,16 @@ import eu.kanade.tachiyomi.R
+ import eu.kanade.tachiyomi.animesource.AnimeSource
+ import eu.kanade.tachiyomi.animesource.model.SEpisode
+ import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.Serializable
+ import kotlinx.serialization.json.Json
++import logcat.LogPriority
+ import mihon.app.di.appGraph
++import tachiyomi.core.common.util.system.logcat
+ import tachiyomi.i18n.MR
+ import tachiyomi.presentation.core.i18n.stringResource
+ 
+@@ -120,6 +124,9 @@ data class AnimeUpdate(
+ 
+ object AnimeUpdates {
+     private var version by mutableIntStateOf(0)
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
++
++    private fun knownKey(anime: SavedAnime) = "known|${anime.sourceId}|${anime.url}"
+ 
+     private fun preferences(context: Context) =
+         context.getSharedPreferences("anime_updates", Context.MODE_PRIVATE)
+@@ -133,10 +140,33 @@ object AnimeUpdates {
+         return preferences(context).readList("entries")
+     }
+ 
++    /**
++     * Mencatat episode yang sudah ada saat anime disimpan, supaya rilis sesudahnya terhitung baru.
++     * [episodes] null berarti daftarnya belum dimuat, jadi diambil dari sumber.
++     */
++    fun setBaseline(context: Context, anime: SavedAnime, episodes: List<SEpisode>?) {
++        if (anime.seasons) return
++        scope.launch {
++            try {
++                val current = episodes
++                    ?: AnimeExtensionLoader.httpSource(context, anime.sourceId)
++                        ?.getAnimeEpisodeUpdate(anime.toSAnime(), emptyList(), false, true)
++                        ?.episodes
++                    ?: return@launch
++                val urls = current.map { it.url }.toSet()
++                preferences(context).edit().putStringSet(knownKey(anime), urls).apply()
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Throwable) {
++                logcat(LogPriority.WARN, e) { "Daftar episode awal gagal dicatat: ${anime.title}" }
++            }
++        }
++    }
++
+     /** Mencatat episode yang ada sekarang; yang belum pernah tercatat masuk ke Pembaruan. */
+     fun record(context: Context, anime: SavedAnime, episodes: List<SEpisode>) {
+         if (episodes.isEmpty()) return
+-        val key = "known|${anime.sourceId}|${anime.url}"
++        val key = knownKey(anime)
+         val known = preferences(context).getStringSet(key, null)
+         val fresh = if (known == null) emptyList() else episodes.filter { it.url !in known }
+         preferences(context).edit().putStringSet(key, episodes.map { it.url }.toSet()).apply()
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
+index 6f7bd93..055a14d 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibrary.kt
+@@ -37,7 +37,8 @@ data class SavedAnime(
+ 
+ /** Pustaka anime sederhana, disimpan di SharedPreferences. */
+ class AnimeLibrary(context: Context) {
+-    private val preferences = context.getSharedPreferences("anime_library", Context.MODE_PRIVATE)
++    private val app = context.applicationContext
++    private val preferences = app.getSharedPreferences("anime_library", Context.MODE_PRIVATE)
+ 
+     // Diturunkan dari penyimpanan supaya ikut berubah setelah Backup dipulihkan
+     val entries: List<SavedAnime> by derivedStateOf {
+@@ -47,14 +48,14 @@ class AnimeLibrary(context: Context) {
+ 
+     fun contains(sourceId: Long, url: String) = entries.any { it.sourceId == sourceId && it.url == url }
+ 
+-    fun toggle(entry: SavedAnime) {
+-        save(
+-            if (contains(entry.sourceId, entry.url)) {
+-                entries.filterNot { it.sourceId == entry.sourceId && it.url == entry.url }
+-            } else {
+-                entries + entry
+-            },
+-        )
++    /** [episodes] diisi kalau daftar episodenya sudah dimuat, supaya tidak diambil dua kali. */
++    fun toggle(entry: SavedAnime, episodes: List<SEpisode>? = null) {
++        if (contains(entry.sourceId, entry.url)) {
++            save(entries.filterNot { it.sourceId == entry.sourceId && it.url == entry.url })
++        } else {
++            save(entries + entry)
++            AnimeUpdates.setBaseline(app, entry, episodes)
++        }
+     }
+ 
+     /** Dipakai saat migrasi sumber; posisi di pustaka tetap. */
+@@ -64,6 +65,7 @@ class AnimeLibrary(context: Context) {
+                 .map { if (it.sourceId == from.sourceId && it.url == from.url) to else it }
+                 .distinctBy { it.sourceId to it.url },
+         )
++        AnimeUpdates.setBaseline(app, to, episodes = null)
+     }
+ 
+     private fun save(updated: List<SavedAnime>) {
+-- 
+2.43.0
+
+
+From 8e3b3be880e5b8bd2c657f6943c73d5f7c85d8f0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:24:20 +0000
+Subject: [PATCH 07/11] Respect downloaded only mode in anime screens
+
+---
+ CHANGELOG.md                                  |  1 +
+ .../tachiyomi/animeextension/AnimeDetail.kt   | 38 +++++++++++++------
+ .../animeextension/AnimeLibraryTab.kt         |  6 ++-
+ .../animeextension/AnimePlayerActivity.kt     |  3 ++
+ 4 files changed, 36 insertions(+), 12 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 458412d..1c56149 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- Downloaded only mode now applies to anime episodes and playback, and ignores unfinished downloads
+ - Anime saved by long press, from history or by migration now detect new episodes from the start
+ - The unread dot in anime updates disappears once the episode is watched
+ - Anime extensions are no longer reloaded every time you return to the anime screen
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+index 5c91a9e..48876ad 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+@@ -22,6 +22,7 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+ import eu.kanade.tachiyomi.data.download.model.Download
+ import eu.kanade.tachiyomi.ui.webview.WebViewActivity
+ import eu.kanade.tachiyomi.util.system.copyToClipboard
++import mihon.app.di.appGraph
+ import kotlinx.datetime.LocalDate
+ import mihon.icons.materialsymbols.MaterialSymbols
+ import mihon.icons.materialsymbols.roundedfilled.PlayArrow
+@@ -29,6 +30,7 @@ import tachiyomi.domain.library.service.LibraryPreferences
+ import tachiyomi.domain.manga.model.Manga
+ import tachiyomi.domain.manga.model.MangaStatus
+ import tachiyomi.domain.source.model.StubSource
++import tachiyomi.presentation.core.util.collectAsState
+ import android.text.format.DateUtils
+ import androidx.compose.foundation.clickable
+ import androidx.compose.foundation.layout.Arrangement
+@@ -99,6 +101,7 @@ fun AnimeDetail(
+     var opening by remember { mutableStateOf<SEpisode?>(null) }
+     var failed by remember { mutableStateOf<Pair<SEpisode, String>?>(null) }
+     val context = LocalContext.current
++    val downloadedOnly by remember { context.appGraph.basePreferences.downloadedOnly }.collectAsState()
+     val entry = SavedAnime(
+         sourceId = source.id,
+         url = anime.url,
+@@ -113,7 +116,18 @@ fun AnimeDetail(
+     }
+     // Dibaca di dalam baris episode saja, agar perubahan progres tidak menggambar ulang seluruh layar
+     val statuses = rememberDownloadStatuses(downloads.values.toList())
+-    val order = remember(detail) { watchOrder(detail?.episodes.orEmpty()) }
++    // Diturunkan, supaya persen unduhan yang berubah tidak menggambar ulang seluruh layar
++    val finished by remember(downloads) {
++        derivedStateOf {
++            downloads.values
++                .filter { statuses.value[it.id]?.first == Download.State.DOWNLOADED }
++                .map { it.key }
++                .toSet()
++        }
++    }
++    val listed = detail?.episodes.orEmpty()
++    val visible = if (downloadedOnly) listed.filter { entry.episodeKey(it) in finished } else listed
++    val order = remember(visible) { watchOrder(visible) }
+ 
+     LaunchedEffect(retry) {
+         error = null
+@@ -151,11 +165,13 @@ fun AnimeDetail(
+     // Episode yang sudah diunduh diputar dari file, bukan streaming
+     fun watch(episode: SEpisode) {
+         val local = AnimeDownloads.localVideo(context, entry.episodeKey(episode))
+-        if (local == null) {
+-            opening = episode
+-        } else {
+-            val queue = PlayQueue(source, entry, order, order.indexOf(episode))
+-            AnimePlayerActivity.start(context, queue, local, local.videoTitle)
++        when {
++            local != null -> {
++                val queue = PlayQueue(source, entry, order, order.indexOf(episode))
++                AnimePlayerActivity.start(context, queue, local, local.videoTitle)
++            }
++            downloadedOnly -> toast("Episode ini belum diunduh")
++            else -> opening = episode
+         }
+     }
+ 
+@@ -233,9 +249,9 @@ fun AnimeDetail(
+                 item {
+                     Text(
+                         when {
+-                            current.offline -> "${current.episodes.size} episode diunduh"
+-                            current.seasons.isEmpty() -> "${current.episodes.size} episode"
+-                            else -> "${current.seasons.size} musim"
++                            current.seasons.isNotEmpty() -> "${current.seasons.size} musim"
++                            current.offline || downloadedOnly -> "${visible.size} episode diunduh"
++                            else -> "${visible.size} episode"
+                         },
+                         style = MaterialTheme.typography.titleMedium,
+                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+@@ -247,7 +263,7 @@ fun AnimeDetail(
+                         modifier = Modifier.clickable { onOpenSeason(season) },
+                     )
+                 }
+-                items(current.episodes) { episode ->
++                items(visible) { episode ->
+                     val key = entry.episodeKey(episode)
+                     val position = WatchProgress.read(context, key)
+                     val download = if (key in AnimeDownloads.pending) {
+@@ -271,7 +287,7 @@ fun AnimeDetail(
+                         chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                         chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                         // Tekan lama untuk memilih server, kualitas, atau pemutar luar
+-                        onLongClick = { playing = episode },
++                        onLongClick = { if (!downloadedOnly) playing = episode },
+                         onClick = { watch(episode) },
+                         onDownloadClick = { action ->
+                             if (action == ChapterDownloadAction.START || action == ChapterDownloadAction.START_NOW) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibraryTab.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibraryTab.kt
+index 6342794..3999816 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibraryTab.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeLibraryTab.kt
+@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+ import androidx.compose.ui.unit.dp
+ import eu.kanade.presentation.library.components.MangaCompactGridItem
++import eu.kanade.tachiyomi.data.download.model.Download
+ import mihon.app.di.appGraph
+ import tachiyomi.domain.manga.model.MangaCover
+ import tachiyomi.presentation.core.util.collectAsState
+@@ -43,9 +44,12 @@ fun AnimeLibraryTab(
+     var selected by remember { mutableStateOf<SavedAnime?>(null) }
+     val categories = AnimeCategories.all(context)
+     val downloads = AnimeDownloads.read(context)
++    val statuses by rememberDownloadStatuses(downloads)
++    // Unduhan gagal atau belum selesai tidak dihitung
++    val finished = downloads.filter { statuses[it.id]?.first == Download.State.DOWNLOADED }
+     val shown = library.entries.filter { anime ->
+         (category !in categories || AnimeCategories.of(context, anime) == category) &&
+-            (!downloadedOnly || downloads.any { it.key.startsWith("${anime.sourceId}|${anime.url}|") })
++            (!downloadedOnly || finished.any { it.key.startsWith("${anime.sourceId}|${anime.url}|") })
+     }
+ 
+     LazyVerticalGrid(
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+index a813cac..a0a6212 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+@@ -227,6 +227,9 @@ class AnimePlayerActivity :
+     }
+ 
+     private suspend fun stream(source: AnimeSource?, episode: SEpisode): Pair<Video, String> {
++        check(!appGraph.basePreferences.downloadedOnly.get()) {
++            "Mode hanya unduhan aktif dan episode ini belum diunduh"
++        }
+         checkNotNull(source) { "Ekstensi tidak terpasang" }
+         toast("Memuat episode berikutnya…")
+         val options = loadVideos(source, episode)
+-- 
+2.43.0
+
+
+From 0d3e4fe65144cc2a9f53ba6384ffb6b9837a2d05 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:24:39 +0000
+Subject: [PATCH 08/11] Save the anime watch position while playing
+
+---
+ CHANGELOG.md                                             | 1 +
+ .../tachiyomi/animeextension/AnimePlayerActivity.kt      | 9 +++++++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 1c56149..3304461 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- Anime watch position is now saved every few seconds, not only on pause
+ - Downloaded only mode now applies to anime episodes and playback, and ignores unfinished downloads
+ - Anime saved by long press, from history or by migration now detect new episodes from the start
+ - The unread dot in anime updates disappears once the episode is watched
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+index a0a6212..5ac6fa0 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+@@ -37,6 +37,7 @@ import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
+ import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegate
+ import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
+ import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
+ import okhttp3.OkHttpClient
+ import java.util.concurrent.TimeUnit
+@@ -161,6 +162,14 @@ class AnimePlayerActivity :
+             },
+         )
+         play(current.video, current.label, autoPlay = true)
++
++        // Disimpan berkala juga, supaya posisi tidak hilang kalau aplikasi crash saat memutar
++        lifecycleScope.launch {
++            while (true) {
++                delay(5_000)
++                if (exo.isPlaying) saveProgress()
++            }
++        }
+     }
+ 
+     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+-- 
+2.43.0
+
+
+From 29387b13f20625310f3701d27cb24f06945be4ed Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:24:39 +0000
+Subject: [PATCH 09/11] Keep installing anime extensions after leaving the
+ screen
+
+---
+ CHANGELOG.md                                  |   1 +
+ .../tachiyomi/animeextension/AnimeBrowse.kt   |  19 +---
+ .../tachiyomi/animeextension/AnimeStore.kt    | 105 ++++++++++--------
+ 3 files changed, 64 insertions(+), 61 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 3304461..2d0f652 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- Leaving the screen no longer cancels an anime extension install, and the download shows its progress
+ - Anime watch position is now saved every few seconds, not only on pause
+ - Downloaded only mode now applies to anime episodes and playback, and ignores unfinished downloads
+ - Anime saved by long press, from history or by migration now detect new episodes from the start
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+index 89e765f..712f0b6 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+@@ -9,14 +9,12 @@ import androidx.compose.material3.AlertDialog
+ import androidx.compose.material3.Checkbox
+ import androidx.compose.material3.ListItem
+ import androidx.compose.runtime.LaunchedEffect
+-import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.ui.Alignment
+ import coil3.compose.AsyncImage
+ import eu.kanade.presentation.components.AppBar
+ import eu.kanade.presentation.components.TabContent
+ import eu.kanade.presentation.components.TabbedScreen
+ import kotlinx.coroutines.CancellationException
+-import kotlinx.coroutines.launch
+ import mihon.icons.materialsymbols.rounded.FilterList
+ import mihon.icons.materialsymbols.rounded.Storage
+ import mihon.icons.materialsymbols.rounded.TravelExplore
+@@ -287,7 +285,6 @@ fun AnimeBrowseTab(
+     onMigrate: (Long) -> Unit,
+ ) {
+     val context = LocalContext.current
+-    val scope = rememberCoroutineScope()
+     val preferences = remember { context.getSharedPreferences("anime_browse", Context.MODE_PRIVATE) }
+     var pinned by remember { mutableStateOf(preferences.getStringSet("pinned", null).orEmpty().toSet()) }
+     val lastUsed = preferences.getString("last", null)
+@@ -319,18 +316,6 @@ fun AnimeBrowseTab(
+         preferences.edit().putStringSet("pinned", pinned).apply()
+     }
+ 
+-    fun installFromStore(extension: StoreExtension) {
+-        scope.launch {
+-            try {
+-                install(context, extension)
+-            } catch (e: CancellationException) {
+-                throw e
+-            } catch (e: Throwable) {
+-                Toast.makeText(context, "Gagal memasang: ${e.message}", Toast.LENGTH_LONG).show()
+-            }
+-        }
+-    }
+-
+     val disabled = AnimeSourceFilter.disabled(context)
+     val packages = extensions.flatMap { extension -> extension.sources.map { it.id to extension.pkgName } }.toMap()
+     val allSources = extensions.flatMap { it.sources }
+@@ -405,7 +390,7 @@ fun AnimeBrowseTab(
+                         ExtensionRow(
+                             extension = extension,
+                             onTrust = { onTrust(extension) },
+-                            onUpdate = { byPackage[extension.pkgName]?.let { installFromStore(it) } },
++                            onUpdate = { byPackage[extension.pkgName]?.let { install(context, it) } },
+                         )
+                     }
+                     if (installed.isNotEmpty()) item { GroupTitle("Terpasang") }
+@@ -414,7 +399,7 @@ fun AnimeBrowseTab(
+                     }
+                     if (available.isNotEmpty()) item { GroupTitle("Tersedia") }
+                     items(available) { extension ->
+-                        StoreRow(extension) { installFromStore(extension) }
++                        StoreRow(extension) { install(context, extension) }
+                     }
+                 }
+             },
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
+index 7b0531c..9a1b810 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
+@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.animeextension
+ 
+ import android.content.Context
+ import android.content.Intent
++import android.widget.Toast
+ import androidx.compose.foundation.layout.Column
+ import androidx.compose.foundation.layout.PaddingValues
+ import androidx.compose.foundation.layout.fillMaxWidth
+@@ -19,10 +20,9 @@ import androidx.compose.runtime.Composable
+ import androidx.compose.runtime.LaunchedEffect
+ import androidx.compose.runtime.getValue
+ import androidx.compose.runtime.mutableIntStateOf
+-import androidx.compose.runtime.mutableStateListOf
++import androidx.compose.runtime.mutableStateMapOf
+ import androidx.compose.runtime.mutableStateOf
+ import androidx.compose.runtime.remember
+-import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.runtime.setValue
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.platform.LocalContext
+@@ -33,7 +33,9 @@ import coil3.compose.AsyncImage
+ import eu.kanade.tachiyomi.network.GET
+ import eu.kanade.tachiyomi.network.awaitSuccess
+ import kotlinx.coroutines.CancellationException
++import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.SupervisorJob
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+ import kotlinx.serialization.Serializable
+@@ -94,52 +96,78 @@ internal suspend fun fetchExtensions(context: Context, url: String): List<StoreE
+         .sortedBy { it.name.removePrefix("Aniyomi: ").lowercase() }
+ }
+ 
+-/** Paket yang APK-nya sedang diunduh, dipakai bersama semua tombol Pasang/Perbarui. */
+-private val installing = mutableStateListOf<String>()
++/** Persen unduhan APK per paket (-1 kalau ukurannya tidak diketahui), dipakai semua tombol Pasang/Perbarui. */
++private val installing = mutableStateMapOf<String, Int>()
++
++// Tidak ikut umur layar, supaya pindah halaman tidak membatalkan pemasangan
++private val installScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+ 
+ /** Mengunduh APK lalu menyerahkannya ke pemasang Android. */
+-internal suspend fun install(context: Context, extension: StoreExtension) {
+-    require(extension.apkUrl.startsWith("https://")) { "Alamat APK harus https" }
++internal fun install(context: Context, extension: StoreExtension) {
+     if (extension.pkgName in installing) return
+-    installing.add(extension.pkgName)
+-    try {
+-        val file = withContext(Dispatchers.IO) {
+-            val directory = File(context.cacheDir, "anime_extensions").apply { mkdirs() }
+-            // Nama paket dari toko tidak dipakai langsung sebagai nama file
+-            val target = File(directory, "extension-${extension.pkgName.hashCode()}.apk")
+-            // Lewat file sementara, agar pemasang yang masih terbuka tidak membaca APK setengah jadi
+-            val partial = File(directory, "${target.name}.part")
+-            context.appGraph.networkHelper.client.newCall(GET(extension.apkUrl)).awaitSuccess().use { response ->
+-                response.body.byteStream().use { input -> partial.outputStream().use { input.copyTo(it) } }
++    installing[extension.pkgName] = -1
++    val app = context.applicationContext
++    installScope.launch {
++        try {
++            val file = downloadApk(app, extension)
++            val uri = FileProvider.getUriForFile(app, "${app.packageName}.provider", file)
++            app.startActivity(
++                Intent(Intent.ACTION_VIEW)
++                    .setDataAndType(uri, "application/vnd.android.package-archive")
++                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
++            )
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Throwable) {
++            val reason = e.message ?: e.javaClass.simpleName
++            Toast.makeText(app, "Gagal memasang ${extension.name}: $reason", Toast.LENGTH_LONG).show()
++        } finally {
++            installing.remove(extension.pkgName)
++        }
++    }
++}
++
++private suspend fun downloadApk(context: Context, extension: StoreExtension): File = withContext(Dispatchers.IO) {
++    require(extension.apkUrl.startsWith("https://")) { "Alamat APK harus https" }
++    val directory = File(context.cacheDir, "anime_extensions").apply { mkdirs() }
++    // Nama paket dari toko tidak dipakai langsung sebagai nama file
++    val target = File(directory, "extension-${extension.pkgName.hashCode()}.apk")
++    // Lewat file sementara, agar pemasang yang masih terbuka tidak membaca APK setengah jadi
++    val partial = File(directory, "${target.name}.part")
++    context.appGraph.networkHelper.client.newCall(GET(extension.apkUrl)).awaitSuccess().use { response ->
++        val total = response.body.contentLength()
++        response.body.byteStream().use { input ->
++            partial.outputStream().use { output ->
++                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
++                var done = 0L
++                while (true) {
++                    val count = input.read(buffer)
++                    if (count < 0) break
++                    output.write(buffer, 0, count)
++                    done += count
++                    if (total > 0) installing[extension.pkgName] = (done * 100 / total).toInt()
++                }
+             }
+-            check(partial.renameTo(target)) { "APK tidak bisa disimpan" }
+-            target
+         }
+-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
+-        context.startActivity(
+-            Intent(Intent.ACTION_VIEW)
+-                .setDataAndType(uri, "application/vnd.android.package-archive")
+-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+-        )
+-    } finally {
+-        installing.remove(extension.pkgName)
+     }
++    check(partial.renameTo(target)) { "APK tidak bisa disimpan" }
++    target
+ }
+ 
+-/** Tombol Pasang/Perbarui yang berganti jadi lingkaran proses selama APK diunduh. */
++/** Tombol Pasang/Perbarui yang berganti jadi proses unduhan selama APK diunduh. */
+ @Composable
+ internal fun InstallButton(pkgName: String, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+-    if (pkgName in installing) {
+-        CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(24.dp), strokeWidth = 2.dp)
+-    } else {
+-        TextButton(onClick = onClick, enabled = enabled) { Text(label) }
++    val percent = installing[pkgName]
++    when {
++        percent == null -> TextButton(onClick = onClick, enabled = enabled) { Text(label) }
++        percent < 0 -> CircularProgressIndicator(Modifier.padding(horizontal = 12.dp).size(24.dp), strokeWidth = 2.dp)
++        else -> Text("$percent%", Modifier.padding(horizontal = 12.dp))
+     }
+ }
+ 
+ @Composable
+ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+     val context = LocalContext.current
+-    val scope = rememberCoroutineScope()
+     val preferences = remember { context.getSharedPreferences("anime_store", Context.MODE_PRIVATE) }
+     var url by remember { mutableStateOf(preferences.getString("url", null).orEmpty()) }
+     var input by remember { mutableStateOf(url) }
+@@ -215,18 +243,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+                             pkgName = extension.pkgName,
+                             label = if (version == null) "Pasang" else if (outdated) "Perbarui" else "Terpasang",
+                             enabled = outdated,
+-                            onClick = {
+-                                message = null
+-                                scope.launch {
+-                                    try {
+-                                        install(context, extension)
+-                                    } catch (e: CancellationException) {
+-                                        throw e
+-                                    } catch (e: Throwable) {
+-                                        message = "Gagal memasang: ${e.message ?: e.javaClass.simpleName}"
+-                                    }
+-                                }
+-                            },
++                            onClick = { install(context, extension) },
+                         )
+                     },
+                 )
+-- 
+2.43.0
+
+
+From 8ced09fe341985ee911129be753e359c190738ea Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:25:00 +0000
+Subject: [PATCH 10/11] Restore the anime player after process death
+
+---
+ CHANGELOG.md                                  |  1 +
+ .../animeextension/AnimePlayerActivity.kt     | 79 +++++++++++++++++--
+ 2 files changed, 75 insertions(+), 5 deletions(-)
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2d0f652..046e59f 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- The anime player reopens at the same episode after Android closes the app in the background
+ - Leaving the screen no longer cancels an anime extension install, and the download shows its progress
+ - Anime watch position is now saved every few seconds, not only on pause
+ - Downloaded only mode now applies to anime episodes and playback, and ignores unfinished downloads
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+index 5ac6fa0..bef510a 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+@@ -39,6 +39,9 @@ import eu.kanade.tachiyomi.ui.base.delegate.SecureActivityDelegateImpl
+ import kotlinx.coroutines.CancellationException
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
++import kotlinx.serialization.Serializable
++import kotlinx.serialization.json.Json
++import kotlinx.serialization.json.JsonObject
+ import okhttp3.OkHttpClient
+ import java.util.concurrent.TimeUnit
+ 
+@@ -70,6 +73,33 @@ object WatchProgress {
+ 
+ private class PlayerRequest(val queue: PlayQueue, val video: Video, val label: String)
+ 
++private const val STATE_KEY = "anime_player"
++
++@Serializable
++private class SavedEpisode(
++    val url: String,
++    val name: String,
++    val number: Float,
++    val date: Long,
++    val scanlator: String?,
++    val memo: JsonObject,
++) {
++    fun toSEpisode() = SEpisode.create().also {
++        it.url = url
++        it.name = name
++        it.episode_number = number
++        it.date_upload = date
++        it.scanlator = scanlator
++        it.memo = memo
++    }
++}
++
++private fun SEpisode.toSaved() = SavedEpisode(url, name, episode_number, date_upload, scanlator, memo)
++
++/** Cukup untuk menyusun ulang pemutar; link videonya dicari lagi karena bisa kedaluwarsa. */
++@Serializable
++private class PlayerState(val anime: SavedAnime, val episodes: List<SavedEpisode>, val label: String)
++
+ private fun subtitleMime(url: String) = when (url.substringBefore('?').substringAfterLast('.').lowercase()) {
+     "srt" -> MimeTypes.APPLICATION_SUBRIP
+     "ass", "ssa" -> MimeTypes.TEXT_SSA
+@@ -94,11 +124,43 @@ class AnimePlayerActivity :
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+-        val current = request ?: return finish()
+-        queue = current.queue
++        // Saat dibuat ulang, request tidak cocok lagi dengan episode terakhir atau hilang bersama prosesnya
++        val current = request?.takeIf { savedInstanceState == null }
++        if (current != null) {
++            queue = current.queue
++            showPlayer(current.queue.source)
++            play(current.video, current.label, autoPlay = true)
++            return
++        }
++        val saved = savedInstanceState?.getString(STATE_KEY) ?: return finish()
++        lifecycleScope.launch { resume(saved) }
++    }
++
++    private suspend fun resume(saved: String) {
++        try {
++            val state = Json.decodeFromString<PlayerState>(saved)
++            val source = AnimeExtensionLoader.load(this)
++                .flatMap { it.sources }
++                .firstOrNull { it.id == state.anime.sourceId }
++            val restored = PlayQueue(source, state.anime, state.episodes.map { it.toSEpisode() }, 0)
++            queue = restored
++            label = state.label
++            val local = AnimeDownloads.localVideo(this, restored.progressKey)
++            val (video, videoLabel) = if (local != null) local to state.label else stream(source, restored.episode)
++            showPlayer(source)
++            // Mulai dalam keadaan jeda, supaya tidak tiba-tiba bersuara saat aplikasi dibuka lagi
++            play(video, videoLabel, autoPlay = false)
++        } catch (e: CancellationException) {
++            throw e
++        } catch (e: Throwable) {
++            toast("Gagal: ${e.message ?: e.javaClass.simpleName}")
++            finish()
++        }
++    }
+ 
++    private fun showPlayer(source: AnimeSource?) {
+         // Tanpa batas waktu total, agar video panjang tidak terputus
+-        val client = ((current.queue.source as? AnimeHttpSource)?.client ?: OkHttpClient()).newBuilder()
++        val client = ((source as? AnimeHttpSource)?.client ?: OkHttpClient()).newBuilder()
+             .callTimeout(0, TimeUnit.SECONDS)
+             .build()
+         val factory = OkHttpDataSource.Factory(client)
+@@ -161,7 +223,6 @@ class AnimePlayerActivity :
+                 }
+             },
+         )
+-        play(current.video, current.label, autoPlay = true)
+ 
+         // Disimpan berkala juga, supaya posisi tidak hilang kalau aplikasi crash saat memutar
+         lifecycleScope.launch {
+@@ -240,7 +301,7 @@ class AnimePlayerActivity :
+             "Mode hanya unduhan aktif dan episode ini belum diunduh"
+         }
+         checkNotNull(source) { "Ekstensi tidak terpasang" }
+-        toast("Memuat episode berikutnya…")
++        toast("Memuat episode…")
+         val options = loadVideos(source, episode)
+         val option = options.firstOrNull { it.label == label }
+             ?: options.firstOrNull()
+@@ -256,6 +317,14 @@ class AnimePlayerActivity :
+         WatchProgress.save(this, current.progressKey, exo.currentPosition, exo.duration)
+     }
+ 
++    override fun onSaveInstanceState(outState: Bundle) {
++        super.onSaveInstanceState(outState)
++        val current = queue ?: return
++        // Hanya episode ini dan lanjutannya, karena ukuran Bundle terbatas
++        val episodes = current.episodes.drop(current.index).take(100).map { it.toSaved() }
++        outState.putString(STATE_KEY, Json.encodeToString(PlayerState(current.anime, episodes, label)))
++    }
++
+     override fun onPause() {
+         saveProgress()
+         player?.pause()
+-- 
+2.43.0
+
+
+From 810bb80b1bf9f2b2653f41133b83d9b6a2056f0f Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 1 Jan 2027 06:25:12 +0000
+Subject: [PATCH 11/11] Open downloaded anime after its extension is removed
+
+---
+ CHANGELOG.md                                  |  1 +
+ .../tachiyomi/animeextension/AnimeDetail.kt   | 10 ++++-
+ .../animeextension/AnimeExtensionsScreen.kt   | 10 ++++-
+ .../animeextension/MissingAnimeSource.kt      | 40 +++++++++++++++++++
+ 4 files changed, 57 insertions(+), 4 deletions(-)
+ create mode 100644 app/src/main/java/eu/kanade/tachiyomi/animeextension/MissingAnimeSource.kt
+
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 046e59f..a33b610 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -12,6 +12,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ 
+ ## [Unreleased]
+ ### Fixed
++- Downloaded episodes can be opened from the anime library after their extension is removed
+ - The anime player reopens at the same episode after Android closes the app in the background
+ - Leaving the screen no longer cancels an anime extension install, and the download shows its progress
+ - Anime watch position is now saved every few seconds, not only on pause
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+index 48876ad..cec374a 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+@@ -236,7 +236,11 @@ fun AnimeDetail(
+                 )
+             }
+             val current = detail
+-            if (error != null) {
++            if (source is MissingAnimeSource) {
++                item {
++                    Text("Ekstensi tidak terpasang. Hanya unduhan yang bisa diputar.", Modifier.padding(16.dp))
++                }
++            } else if (error != null) {
+                 item {
+                     TextButton(onClick = { retry++ }) { Text("Gagal: $error. Coba lagi") }
+                 }
+@@ -287,7 +291,9 @@ fun AnimeDetail(
+                         chapterSwipeStartAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                         chapterSwipeEndAction = LibraryPreferences.ChapterSwipeAction.Disabled,
+                         // Tekan lama untuk memilih server, kualitas, atau pemutar luar
+-                        onLongClick = { if (!downloadedOnly) playing = episode },
++                        onLongClick = {
++                            if (!downloadedOnly && source !is MissingAnimeSource) playing = episode
++                        },
+                         onClick = { watch(episode) },
+                         onDownloadClick = { action ->
+                             if (action == ChapterDownloadAction.START || action == ChapterDownloadAction.START_NOW) {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+index d88dcfd..cc0e53a 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeExtensionsScreen.kt
+@@ -252,6 +252,8 @@ fun AnimeExtensionsScreen() {
+                     browse.waiting = saved
+                     Toast.makeText(context, "Memuat ekstensi…", Toast.LENGTH_SHORT).show()
+                 }
++                AnimeDownloads.episodes(context, saved).isNotEmpty() ->
++                    browse.openSaved(MissingAnimeSource(saved.sourceId), saved.toSAnime())
+                 else -> Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
+             }
+         }
+@@ -275,8 +277,12 @@ fun AnimeExtensionsScreen() {
+                     onOpenSeason = { browse.stack.add(it) },
+                     onBack = browse::back,
+                     onSearch = {
+-                        browse.stack.clear()
+-                        browse.search(it)
++                        if (source is MissingAnimeSource) {
++                            Toast.makeText(context, source.name, Toast.LENGTH_SHORT).show()
++                        } else {
++                            browse.stack.clear()
++                            browse.search(it)
++                        }
+                     },
+                 )
+             }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/MissingAnimeSource.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/MissingAnimeSource.kt
+new file mode 100644
+index 0000000..dbf1041
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/MissingAnimeSource.kt
+@@ -0,0 +1,40 @@
++package eu.kanade.tachiyomi.animeextension
++
++import eu.kanade.tachiyomi.animesource.AnimeSource
++import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
++import eu.kanade.tachiyomi.animesource.model.AnimeRelation
++import eu.kanade.tachiyomi.animesource.model.AnimesPage
++import eu.kanade.tachiyomi.animesource.model.SAnime
++import eu.kanade.tachiyomi.animesource.model.SAnimeEpisodeUpdate
++import eu.kanade.tachiyomi.animesource.model.SAnimeSeasonUpdate
++import eu.kanade.tachiyomi.animesource.model.SEpisode
++
++/** Pengganti ekstensi yang sudah dihapus, supaya episode unduhannya tetap bisa dibuka. */
++class MissingAnimeSource(override val id: Long) : AnimeSource {
++    override val name = "Ekstensi tidak terpasang"
++    override val supportsLatest = false
++
++    override suspend fun getPopularAnime(page: Int): AnimesPage = missing()
++
++    override suspend fun getLatestUpdates(page: Int): AnimesPage = missing()
++
++    override suspend fun getSearchAnime(page: Int, query: String, filters: AnimeFilterList): AnimesPage = missing()
++
++    override suspend fun getAnimeEpisodeUpdate(
++        anime: SAnime,
++        episodes: List<SEpisode>,
++        fetchDetails: Boolean,
++        fetchEpisodes: Boolean,
++    ): SAnimeEpisodeUpdate = missing()
++
++    override suspend fun getAnimeSeasonUpdate(
++        anime: SAnime,
++        seasons: List<SAnime>,
++        fetchDetails: Boolean,
++        fetchSeasons: Boolean,
++    ): SAnimeSeasonUpdate = missing()
++
++    override suspend fun getRelatedAnimeList(anime: SAnime): List<AnimeRelation> = missing()
++
++    private fun missing(): Nothing = error("Ekstensi tidak terpasang")
++}
+-- 
+2.43.0
+
