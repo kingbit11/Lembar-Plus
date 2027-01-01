@@ -10,6 +10,19 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - `Fixed` - for any bug fixes.
 - `Other` - for technical stuff.
 
+## [Belum dirilis]
+### Ditambahkan
+- Toko ekstensi anime kini bisa memakai repo CloudStream
+
+### Diperbaiki
+- Tab Ekstensi tidak lagi menampilkan "Gagal memuat toko ekstensi" untuk repo CloudStream
+- Sampul anime dari plugin CloudStream kini dimuat seperti di aplikasi CloudStream
+- Video dari plugin CloudStream muncul begitu satu server ditemukan, dan kegagalannya kini menyebutkan penyebabnya
+- Daftar ekstensi langsung diperbarui setelah plugin dipasang atau dihapus
+- Episode yang namanya sama kini diberi nomor
+- Plugin tidak lagi menghapus cookie login sumber lain
+- Aplikasi tidak lagi crash saat menyimpan halaman komik
+
 ## [Unreleased]
 ### Fixed
 - Downloaded episodes can be opened from the anime library after their extension is removed

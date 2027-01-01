@@ -462,4 +462,13 @@ dependencies {
     implementation("androidx.media3:media3-ui:1.11.1")
     implementation("androidx.media3:media3-session:1.11.1")
     implementation("androidx.media3:media3-database:1.11.1")
+
+    // Pustaka plugin CloudStream, dikunci pada commit yang sama dengan kode yang dipakai
+    implementation("com.github.recloudstream.cloudstream:library-android:f2ffe6a21b")
+    implementation("com.github.Blatzar:NiceHttp:0.4.18")
+    implementation("com.fasterxml.jackson.module:jackson-module-kotlin:2.13.1")
+}
+
+configurations.configureEach {
+    exclude(group = "org.json", module = "json")
 }

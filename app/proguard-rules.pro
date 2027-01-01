@@ -91,3 +91,16 @@
     public <init>();
     public void destroy();
 }
+
+# Plugin CloudStream memanggil kelas-kelas ini lewat namanya
+-keep class com.lagradost.** { *; }
+-keep class com.fasterxml.jackson.** { *; }
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn com.fasterxml.jackson.databind.**
+-dontwarn org.mozilla.javascript.**
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn javax.lang.model.**
+-dontwarn jdk.dynalink.**
+
+-dontwarn org.json.**

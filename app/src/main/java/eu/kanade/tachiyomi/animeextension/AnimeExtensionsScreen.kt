@@ -273,7 +273,7 @@ fun AnimeExtensionsScreen() {
         val bottom = PaddingValues(bottom = contentPadding.calculateBottomPadding())
         val inner = Modifier.padding(bottom).consumeWindowInsets(bottom)
         when {
-            browse.showStore -> AnimeStore(contentPadding, reload)
+            browse.showStore -> AnimeStore(contentPadding, reload) { reload++ }
             source != null && anime != null -> key(anime) {
                 AnimeDetail(
                     source,
@@ -340,6 +340,7 @@ fun AnimeExtensionsScreen() {
                     onStore = { browse.showStore = true },
                     onGlobalSearch = { browse.overlay = AnimePage.Search(AnimeSearchState()) },
                     onMigrate = { browse.overlay = AnimePage.MigrateList(it) },
+                    onChanged = { reload++ },
                 )
             }
             else -> Box(inner) {

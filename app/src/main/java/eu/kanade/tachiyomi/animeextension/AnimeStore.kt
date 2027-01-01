@@ -52,6 +52,8 @@ internal class StoreExtension(
     val lang: String,
     val versionCode: Long,
     val versionName: String,
+    // Terisi untuk plugin CloudStream, yang dipasang di dalam aplikasi, bukan lewat APK
+    val plugin: CsPlugin? = null,
 )
 
 @Serializable
@@ -96,19 +98,46 @@ internal suspend fun fetchExtensions(context: Context, url: String): List<StoreE
         .sortedBy { it.name.removePrefix("Aniyomi: ").lowercase() }
 }
 
+/** Isi toko untuk tab Ekstensi, baik repo.json CloudStream maupun index.min.json. */
+internal suspend fun fetchStore(context: Context, url: String): List<StoreExtension> {
+    val plugins = if (url.endsWith("/index.min.json")) null else CloudStreamPlugins.fetchRepo(url)
+    if (plugins == null) return fetchExtensions(context, url)
+    val showNsfw = ContentWarning.NSFW in context.appGraph.sourcePreferences.enabledContentWarnings.get()
+    return plugins
+        .filter { showNsfw || !it.nsfw }
+        .map {
+            StoreExtension(
+                name = it.name,
+                pkgName = "cs:${it.internalName}",
+                apkUrl = it.url,
+                iconUrl = it.iconUrl,
+                lang = it.lang,
+                versionCode = it.version.toLong(),
+                versionName = it.version.toString(),
+                plugin = it,
+            )
+        }
+        .sortedBy { it.name.lowercase() }
+}
+
 /** Persen unduhan APK per paket (-1 kalau ukurannya tidak diketahui), dipakai semua tombol Pasang/Perbarui. */
 private val installing = mutableStateMapOf<String, Int>()
 
 // Tidak ikut umur layar, supaya pindah halaman tidak membatalkan pemasangan
 private val installScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
-/** Mengunduh APK lalu menyerahkannya ke pemasang Android. */
-internal fun install(context: Context, extension: StoreExtension) {
+/** Mengunduh APK lalu menyerahkannya ke pemasang Android; plugin CloudStream langsung dipasang. */
+internal fun install(context: Context, extension: StoreExtension, onInstalled: () -> Unit = {}) {
     if (extension.pkgName in installing) return
     installing[extension.pkgName] = -1
     val app = context.applicationContext
     installScope.launch {
         try {
+            extension.plugin?.let {
+                CloudStreamPlugins.install(app, it)
+                onInstalled()
+                return@launch
+            }
             val file = downloadApk(app, extension)
             val uri = FileProvider.getUriForFile(app, "${app.packageName}.provider", file)
             app.startActivity(
@@ -166,7 +195,7 @@ internal fun InstallButton(pkgName: String, label: String, onClick: () -> Unit, 
 }
 
 @Composable
-fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
+fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Unit) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("anime_store", Context.MODE_PRIVATE) }
     var url by remember { mutableStateOf(preferences.getString("url", null).orEmpty()) }
@@ -176,6 +205,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
     var extensions by remember { mutableStateOf(emptyList<StoreExtension>()) }
     var loading by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    var cloudStream by remember { mutableStateOf<List<CsPlugin>?>(null) }
     val installed = remember(refresh, extensions) {
         context.packageManager.getInstalledPackages(0)
             .associate { it.packageName to PackageInfoCompat.getLongVersionCode(it) }
@@ -186,8 +216,12 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
         loading = true
         message = null
         try {
-            extensions = fetchExtensions(context, url)
-            if (extensions.isEmpty()) message = "Tidak ada ekstensi anime yang cocok di toko ini"
+            val plugins = CloudStreamPlugins.fetchRepo(url)
+            cloudStream = plugins
+            if (plugins == null) {
+                extensions = fetchExtensions(context, url)
+                if (extensions.isEmpty()) message = "Tidak ada ekstensi anime yang cocok di toko ini"
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -201,7 +235,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
         OutlinedTextField(
             value = input,
             onValueChange = { input = it },
-            label = { Text("URL toko (…/index.min.json)") },
+            label = { Text("URL toko (index.min.json atau repo.json)") },
             singleLine = true,
             modifier = field,
         )
@@ -210,6 +244,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
                 url = input.trim()
                 preferences.edit().putString("url", url).apply()
                 extensions = emptyList()
+                cloudStream = null
                 request++
             },
             modifier = Modifier.padding(horizontal = 8.dp),
@@ -225,6 +260,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int) {
         }
         message?.let { Text(it, Modifier.padding(16.dp)) }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        cloudStream?.let { CloudStreamStore(it, onChanged) }
         val shown = extensions.filter {
             query.isBlank() || it.name.contains(query.trim(), true) || it.lang.equals(query.trim(), true)
         }
