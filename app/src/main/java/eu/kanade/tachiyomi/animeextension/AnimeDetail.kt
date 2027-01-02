@@ -225,7 +225,10 @@ fun AnimeDetail(
                     sourceName = source.name,
                     isStubSource = false,
                     onCoverClick = {},
-                    doSearch = { query, _ -> onSearch(query) },
+                    // Nama sumber diketuk: buka halaman ekstensinya, bukan mencari teks "src:..."
+                    doSearch = { query, _ ->
+                        onSearch(if (query.startsWith("src:") || query.startsWith("srcid:")) "" else query)
+                    },
                 )
             }
             item {

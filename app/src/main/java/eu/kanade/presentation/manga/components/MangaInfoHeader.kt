@@ -1,5 +1,9 @@
 package eu.kanade.presentation.manga.components
 
+import mihon.core.navigation.BrowseSourceRoute
+import mihon.core.navigation.LocalNavigator
+import tachiyomi.domain.source.interactor.GetRemoteManga
+import tachiyomi.domain.source.model.StubSource
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -569,11 +573,21 @@ private fun ColumnScope.MangaContentInfo(
                     tint = MaterialTheme.colorScheme.error,
                 )
             }
+            val navigator = LocalNavigator.current
             Text(
                 text = sourceName,
-                modifier = Modifier.clickableNoIndication {
-                    doSearch(source.query(), false)
-                },
+                modifier = Modifier.clickableNoIndication(
+                    onLongClick = { doSearch(source.query(), false) },
+                    onClick = {
+                        val previous = navigator.previous
+                        when {
+                            // Sumber anime atau ekstensi yang tidak terpasang tidak punya jelajah komik
+                            source is StubSource -> doSearch(source.query(), false)
+                            previous is BrowseSourceRoute && previous.sourceId == source.id -> navigator.pop()
+                            else -> navigator.push(BrowseSourceRoute(source.id, GetRemoteManga.QUERY_POPULAR))
+                        }
+                    },
+                ),
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 1,
             )
