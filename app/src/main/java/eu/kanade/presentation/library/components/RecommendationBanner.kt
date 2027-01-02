@@ -1,5 +1,6 @@
 package eu.kanade.presentation.library.components
 
+import tachiyomi.presentation.core.util.collectAsState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Brush
@@ -44,6 +45,8 @@ private val lock = Mutex()
 @Composable
 internal fun RecommendationBanner() {
     val graph = LocalContext.current.appGraph
+    val show by remember { graph.uiPreferences.showMangaBanner }.collectAsState()
+    if (!show) return
     val navigator = LocalNavigator.current
     var loading by remember { mutableStateOf(cache.isEmpty()) }
     LaunchedEffect(Unit) {

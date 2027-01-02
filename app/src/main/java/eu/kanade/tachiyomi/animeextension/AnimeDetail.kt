@@ -264,6 +264,9 @@ fun AnimeDetail(
                     onEditNotes = {},
                 )
             }
+            if (source !is MissingAnimeSource && !downloadedOnly) {
+                item { RelatedAnime(source, anime, onOpenSeason) }
+            }
             val current = detail
             if (source is MissingAnimeSource) {
                 item {

@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension
 
+import tachiyomi.presentation.core.util.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +32,8 @@ private var lastAttempt = 0L
 @Composable
 internal fun AnimeRecommendationBanner(extensions: List<AnimeExtension>?, onOpen: (SavedAnime) -> Unit) {
     val context = LocalContext.current
+    val show by remember { context.appGraph.uiPreferences.showAnimeBanner }.collectAsState()
+    if (!show) return
     var loading by remember { mutableStateOf(cache.isEmpty()) }
     LaunchedEffect(extensions) {
         if (extensions == null) return@LaunchedEffect

@@ -52,6 +52,19 @@ data object SettingsLibraryScreen : SearchableSettings {
         val allCategories by getCategories.subscribe().collectAsState(initial = emptyList())
 
         return listOf(
+            Preference.PreferenceGroup(
+                title = "Banner rekomendasi",
+                preferenceItems = listOf(
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = context.appGraph.uiPreferences.showAnimeBanner,
+                        title = "Tampilkan di pustaka anime",
+                    ),
+                    Preference.PreferenceItem.SwitchPreference(
+                        preference = context.appGraph.uiPreferences.showMangaBanner,
+                        title = "Tampilkan di pustaka komik",
+                    ),
+                ),
+            ),
             getCategoriesGroup(allCategories, libraryPreferences),
             getGlobalUpdateGroup(allCategories, libraryPreferences),
             getBehaviorGroup(libraryPreferences),

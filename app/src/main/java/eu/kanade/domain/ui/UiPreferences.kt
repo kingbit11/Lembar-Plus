@@ -38,6 +38,10 @@ class UiPreferences(
         },
     )
 
+    val showMangaBanner: Preference<Boolean> = preferenceStore.getBoolean("show_manga_banner", true)
+
+    val showAnimeBanner: Preference<Boolean> = preferenceStore.getBoolean("show_anime_banner", true)
+
     val themeDarkAmoled: Preference<Boolean> = preferenceStore.getBoolean("pref_theme_dark_amoled_key", false)
 
     val relativeTime: Preference<Boolean> = preferenceStore.getBoolean("relative_time_v2", true)
