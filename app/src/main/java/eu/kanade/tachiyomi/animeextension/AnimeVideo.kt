@@ -12,6 +12,7 @@ import androidx.core.net.toUri
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.Hoster
 import eu.kanade.tachiyomi.animesource.model.SEpisode
+import eu.kanade.tachiyomi.animesource.model.Track
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.animesource.online.AnimeHttpSource
 import eu.kanade.tachiyomi.animesource.online.ParsedAnimeHttpSource
@@ -223,6 +224,42 @@ suspend fun fastVideo(source: AnimeSource, episode: SEpisode, accept: (Video) ->
     return null
 }
 
+/**
+ * Subtitle sering baru ditemukan setelah video pertama, jadi pencarian ditunggu sampai selesai.
+ * Mengembalikan [video] itu sendiri kalau tidak ada tambahan.
+ */
+suspend fun completeSubtitles(source: AnimeSource, episode: SEpisode, video: Video, label: String): Video {
+    val options = try {
+        loadVideos(source, episode)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        return video
+    }
+    val match = options.firstOrNull { it.video.videoUrl == video.videoUrl }
+        ?: options.firstOrNull { it.label == label }
+        ?: return video
+    val subtitles = (video.subtitleTracks + match.video.subtitleTracks).distinctBy { it.url }
+    if (subtitles.size == video.subtitleTracks.size) return video
+    return video.copy(subtitleTracks = subtitles)
+}
+
+private val indonesianName = Regex("""\b(id|ind|indo|indonesia|indonesian)\b""", RegexOption.IGNORE_CASE)
+private val englishName = Regex("""\b(en|eng|english|inggris)\b""", RegexOption.IGNORE_CASE)
+
+/** Kode bahasa dari nama subtitle yang bebas bentuk, misalnya "Bahasa Indonesia". */
+fun subtitleLanguage(name: String): String? = when {
+    indonesianName.containsMatchIn(name) -> "id"
+    englishName.containsMatchIn(name) -> "en"
+    else -> null
+}
+
+/** Subtitle yang dinyalakan sendiri: Indonesia, lalu Inggris, lalu yang pertama. */
+fun List<Track>.defaultSubtitle(): Track? =
+    firstOrNull { subtitleLanguage(it.lang) == "id" }
+        ?: firstOrNull { subtitleLanguage(it.lang) == "en" }
+        ?: firstOrNull()
+
 fun Video.isDirectFile(): Boolean =
     videoUrl.startsWith("http") && ".m3u8" !in videoUrl && ".mpd" !in videoUrl && !usesHttpServer()
 
@@ -249,7 +286,7 @@ fun playExternal(context: Context, source: AnimeSource, video: Video, title: Str
             val subs = video.subtitleTracks.map { it.url.toUri() }.toTypedArray()
             putExtra("subs", subs)
             putExtra("subs.name", video.subtitleTracks.map { it.lang }.toTypedArray())
-            putExtra("subs.enable", arrayOf(subs.first()))
+            video.subtitleTracks.defaultSubtitle()?.let { putExtra("subs.enable", arrayOf(it.url.toUri())) }
         }
     }
     context.startActivity(intent)

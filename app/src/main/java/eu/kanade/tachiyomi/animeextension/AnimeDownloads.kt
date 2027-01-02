@@ -96,6 +96,9 @@ private fun DownloadItem.animeFrom(known: List<SavedAnime>): SavedAnime {
         ?: SavedAnime(sourceId, url, title.substringBefore(" - "))
 }
 
+/** Judul video yang diputar dari hasil unduhan. */
+internal const val LOCAL_VIDEO_TITLE = "Unduhan"
+
 /** Unduhan memakai pengunduh Android; hanya untuk file video langsung, bukan HLS/DASH. */
 object AnimeDownloads {
     private var version by mutableIntStateOf(0)
@@ -122,9 +125,10 @@ object AnimeDownloads {
             try {
                 // File langsung didahulukan; kalau tidak ada baru HLS/DASH
                 val video = gate.withPermit {
-                    fastVideo(source, episode) { it.isDirectFile() }
+                    val found = fastVideo(source, episode) { it.isDirectFile() }
                         ?: fastVideo(source, episode) { it.videoUrl.startsWith("http") && !it.usesHttpServer() }
-                }?.first ?: error("tidak ada video yang bisa diunduh")
+                    found?.let { (video, label) -> completeSubtitles(source, episode, video, label) }
+                } ?: error("tidak ada video yang bisa diunduh")
                 val headers = video.headers ?: (source as? AnimeHttpSource)?.headers
                 val client = (source as? AnimeHttpSource)?.client ?: OkHttpClient()
                 val stream = if (video.isDirectFile()) null else bestVariant(video.videoUrl, headers, client)
@@ -389,7 +393,7 @@ object AnimeDownloads {
                     .takeIf { it.length() > 0 }
                     ?.let { Track(Uri.fromFile(it).toString(), subtitle.lang) }
             }
-            Video(videoUrl = uri, videoTitle = "Unduhan", subtitleTracks = subtitles)
+            Video(videoUrl = uri, videoTitle = LOCAL_VIDEO_TITLE, subtitleTracks = subtitles)
         }
 
     /** Episode yang sudah selesai diunduh, terbaru di atas seperti daftar dari sumber. */
@@ -403,6 +407,7 @@ object AnimeDownloads {
                     it.url = item.key.removePrefix(prefix)
                     it.name = item.episodeName.ifEmpty { item.title.removePrefix("${anime.title} - ") }
                     it.episode_number = item.episodeNumber
+                    it.memo = item.memo
                 }
             }
             .sortedWith(

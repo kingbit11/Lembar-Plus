@@ -23,6 +23,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -117,6 +118,11 @@ private const val STATE_KEY = "anime_player"
 // Lama tombol "Lewati intro" muncul sendiri
 private const val PROMPT_MS = 5_000L
 
+// Pengganti dari server (iklan, kartun, "file tidak ada") jauh lebih pendek daripada satu episode
+private const val FAKE_BELOW_MS = 180_000L
+
+private val VideoOption.attemptKey get() = "$label|${video.videoUrl}"
+
 // Tanpa data intro, tombolnya ditawarkan di awal episode dan tetap ada di kontrol selama menit-menit pertama
 private const val GUESS_PROMPT_BEFORE_MS = 15_000L
 private val guessedIntro = TimeStamp(0.0, 300.0, "Intro", ChapterType.Opening)
@@ -172,6 +178,15 @@ class AnimePlayerActivity :
     private var nextButton: TextView? = null
     private var label = ""
     private var switching = false
+    // Video belum diputar maupun dicatat selama durasinya belum diperiksa
+    private var verified = false
+    private var currentVideo: Video? = null
+    private var autoPlayWhenVerified = false
+    private var startAt = 0L
+    private var allowShort = false
+    private val rejected = mutableSetOf<String>()
+    private var fakeSearch: Job? = null
+    private var subtitleSearch: Job? = null
     private var session: MediaSession? = null
     private val settings get() = getSharedPreferences("anime_player", MODE_PRIVATE)
 
@@ -241,6 +256,10 @@ class AnimePlayerActivity :
             .setAudioAttributes(movieAudio, true)
             .setHandleAudioBecomingNoisy(true)
             .build()
+        exo.trackSelectionParameters = exo.trackSelectionParameters
+            .buildUpon()
+            .setPreferredTextLanguages("id", "en")
+            .build()
         player = exo
         // Tombol headset dan kontrol Picture-in-Picture. ID unik karena pemutar lama bisa belum ditutup
         session = MediaSession.Builder(this, exo).setId("anime-${System.nanoTime()}").build()
@@ -278,9 +297,10 @@ class AnimePlayerActivity :
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    // Durasi video baru diketahui setelah siap
-                    if (playbackState == Player.STATE_READY) findIntro()
-                    if (playbackState == Player.STATE_ENDED) countdown()
+                    // Durasi video baru diketahui setelah siap. Posisi yang melewati akhir langsung ENDED.
+                    val loaded = playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED
+                    if (loaded && !verified) verify(exo)
+                    if (playbackState == Player.STATE_ENDED && verified) countdown()
                 }
             },
         )
@@ -517,6 +537,9 @@ class AnimePlayerActivity :
         val exo = player ?: return
         val current = queue ?: return
         label = videoLabel
+        fakeSearch?.cancel()
+        subtitleSearch?.cancel()
+        prefetch?.cancel()
         introSearch?.cancel()
         introSearch = null
         intros = video.timestamps.filter { it.isIntro() }.ifEmpty { null }
@@ -525,7 +548,20 @@ class AnimePlayerActivity :
         val headers = video.headers ?: (current.source as? AnimeHttpSource)?.headers
         http?.setDefaultRequestProperties(headers?.toMap().orEmpty())
 
+        verified = false
+        currentVideo = video
+        autoPlayWhenVerified = autoPlay
+        startAt = start ?: WatchProgress.read(this, current.progressKey).coerceAtLeast(0L)
+        // Baru diputar setelah durasinya diperiksa di verify()
+        exo.playWhenReady = false
+        exo.setMediaItem(mediaItem(video), startAt)
+        exo.prepare()
+        toast(current.title)
+    }
+
+    private fun mediaItem(video: Video): MediaItem {
         val url = video.videoUrl
+        val enabled = video.subtitleTracks.defaultSubtitle()
         val item = MediaItem.Builder()
             .setUri(url)
             .setSubtitleConfigurations(
@@ -533,18 +569,111 @@ class AnimePlayerActivity :
                     MediaItem.SubtitleConfiguration.Builder(it.url.toUri())
                         .setMimeType(subtitleMime(it.url))
                         .setLabel(it.lang)
+                        .setLanguage(subtitleLanguage(it.lang))
+                        .setSelectionFlags(if (it === enabled) C.SELECTION_FLAG_DEFAULT else 0)
                         .build()
                 },
             )
         if (url.contains(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
         if (url.contains(".mpd")) item.setMimeType(MimeTypes.APPLICATION_MPD)
+        return item.build()
+    }
 
-        exo.setMediaItem(item.build(), start ?: WatchProgress.read(this, current.progressKey).coerceAtLeast(0L))
-        exo.prepare()
-        exo.playWhenReady = autoPlay
+    private fun verify(exo: ExoPlayer) {
+        val video = currentVideo ?: return
+        val duration = exo.duration
+        val tooShort = !exo.isCurrentMediaItemLive && duration != C.TIME_UNSET && duration < FAKE_BELOW_MS
+        if (tooShort && !allowShort) return skipFake(video, duration)
+
+        val current = queue ?: return
+        verified = true
+        val started = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        exo.playWhenReady = exo.playWhenReady || (autoPlayWhenVerified && started)
         WatchHistory.add(this, current.historyEntry)
+        findIntro()
         prefetchNext(exo, current)
-        toast(current.title)
+        addLateSubtitles(video)
+    }
+
+    private fun skipFake(video: Video, duration: Long) {
+        val exo = player ?: return
+        val current = queue ?: return
+        // Dihentikan, supaya tombol putar pun membuatnya diperiksa lagi
+        exo.stop()
+        rejected += video.videoUrl
+        if (fakeSearch?.isActive == true) return
+        val episode = current.episode
+        fakeSearch = lifecycleScope.launch {
+            toast("Video palsu terdeteksi, mencari server lain…")
+            val found = try {
+                otherServer(current.source, episode)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                logcat(LogPriority.WARN, e) { "Gagal mencari server lain" }
+                null
+            }
+            if (found == null) {
+                showFake(duration)
+            } else {
+                play(found.first, found.second, autoPlayWhenVerified, startAt)
+            }
+        }
+    }
+
+    /** Server yang belum dicoba untuk episode ini; null kalau sudah habis. */
+    private suspend fun otherServer(source: AnimeSource?, episode: SEpisode): Pair<Video, String>? {
+        if (source == null || appGraph.basePreferences.downloadedOnly.get()) return null
+        fun untried(option: VideoOption) = option.attemptKey !in rejected && option.video.videoUrl !in rejected
+        while (true) {
+            val option = watchVideos(source, episode)
+                .firstOrNull { list -> list.any(::untried) }
+                ?.first(::untried)
+                ?: return null
+            rejected += option.attemptKey
+            val video = try {
+                resolveVideo(source, option.video)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                continue
+            }
+            if (video.videoUrl !in rejected && !video.usesHttpServer()) return video to option.label
+        }
+    }
+
+    private fun showFake(duration: Long) {
+        if (isFinishing) return
+        val length = DateUtils.formatElapsedTime(duration / 1000)
+        dialog().setTitle("Video mencurigakan")
+            .setMessage("Videonya hanya $length, kemungkinan palsu. Tidak diputar dan tidak ditandai ditonton.")
+            .setPositiveButton("Coba lagi") { _, _ ->
+                forgetCurrent()
+                queue?.let { load(it.index) }
+            }
+            .setNeutralButton("Tetap putar") { _, _ ->
+                allowShort = true
+                autoPlayWhenVerified = true
+                player?.prepare()
+            }
+            .setNegativeButton("Tutup", null)
+            .show()
+    }
+
+    private fun addLateSubtitles(video: Video) {
+        val current = queue ?: return
+        val source = current.source ?: return
+        if (video.videoTitle == LOCAL_VIDEO_TITLE || appGraph.basePreferences.downloadedOnly.get()) return
+        val episode = current.episode
+        subtitleSearch = lifecycleScope.launch {
+            val complete = completeSubtitles(source, episode, video, label)
+            val exo = player ?: return@launch
+            val stopped = exo.playbackState == Player.STATE_IDLE || exo.playbackState == Player.STATE_ENDED
+            if (complete === video || stopped) return@launch
+            currentVideo = complete
+            // Subtitle hanya bisa ditambah dengan memuat ulang di posisi yang sama
+            exo.setMediaItem(mediaItem(complete), exo.currentPosition)
+        }
     }
 
     // Video episode berikutnya dicari 3 menit sebelum habis, agar pindahnya cepat
@@ -572,8 +701,11 @@ class AnimePlayerActivity :
         val current = queue ?: return
         if (switching) return
         switching = true
+        fakeSearch?.cancel()
+        rejected.clear()
         // Episode yang sama (coba lagi atau ganti server) dilanjutkan dari posisi sekarang
-        val start = if (index == current.index) player?.currentPosition else null
+        val position = if (verified) player?.currentPosition else startAt
+        val start = if (index == current.index) position else null
         lifecycleScope.launch {
             try {
                 val episode = current.episodes[index]
@@ -713,6 +845,7 @@ class AnimePlayerActivity :
     }
 
     private fun saveProgress() {
+        if (!verified) return
         val exo = player ?: return
         val current = queue ?: return
         WatchProgress.save(this, current.progressKey, exo.currentPosition, exo.duration)

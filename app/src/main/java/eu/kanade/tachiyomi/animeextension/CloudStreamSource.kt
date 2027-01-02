@@ -39,6 +39,8 @@ import kotlinx.coroutines.flow.lastOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -146,15 +148,18 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
     private fun LoadResponse.toEpisodes(): List<SEpisode> = when (this) {
         is AnimeLoadResponse -> episodes.entries.flatMap { (dub, list) ->
             val suffix = if (episodes.size > 1) " [${dub.name}]" else ""
-            list.toEpisodes(suffix)
+            list.toEpisodes(suffix, dub.name)
         }
-        is TvSeriesLoadResponse -> episodes.toEpisodes("")
+        is TvSeriesLoadResponse -> episodes.toEpisodes("", version = null)
         is MovieLoadResponse -> listOf(single(dataUrl, "Film"))
         is LiveStreamLoadResponse -> listOf(single(dataUrl, "Siaran langsung"))
         else -> emptyList()
     }
 
-    private fun List<Episode>.toEpisodes(suffix: String): List<SEpisode> = mapIndexed { index, episode ->
+    private fun List<Episode>.toEpisodes(
+        suffix: String,
+        version: String?,
+    ): List<SEpisode> = mapIndexed { index, episode ->
         val number = episode.episode ?: (index + 1)
         val season = episode.season?.takeIf { it > 1 }?.let { "S$it " }.orEmpty()
         // Sebagian plugin memberi judul seri sebagai nama semua episode, tanpa nomornya
@@ -167,6 +172,10 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
             it.name = season + title + suffix
             it.episode_number = number.toFloat()
             it.date_upload = episode.date ?: 0L
+            it.memo = buildJsonObject {
+                episode.season?.let { value -> put(SEASON_KEY, value) }
+                version?.let { value -> put(VERSION_KEY, value) }
+            }
         }
     }.asReversed()
 

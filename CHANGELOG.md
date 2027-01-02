@@ -15,6 +15,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Toko ekstensi anime kini bisa memakai repo CloudStream
 
 ### Diperbaiki
+- Tombol Berikutnya dan Sebelumnya tidak lagi lompat ke musim lain atau berpindah antara sub dan dub
+- Video pendek palsu dari server tidak lagi diputar atau dianggap sudah ditonton; server lain dicoba dulu
+- Subtitle menyala sendiri, dan yang terlambat ditemukan ikut dimuat
 - Tab Ekstensi tidak lagi menampilkan "Gagal memuat toko ekstensi" untuk repo CloudStream
 - Sampul anime dari plugin CloudStream kini dimuat seperti di aplikasi CloudStream
 - Video dari plugin CloudStream muncul begitu satu server ditemukan, dan kegagalannya kini menyebutkan penyebabnya

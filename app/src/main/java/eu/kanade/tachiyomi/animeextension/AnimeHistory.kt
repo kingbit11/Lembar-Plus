@@ -9,6 +9,9 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.SEpisode
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 
 @Serializable
 data class HistoryEntry(
@@ -60,6 +63,33 @@ object WatchHistory {
     }
 }
 
+internal const val SEASON_KEY = "lembar.season"
+internal const val VERSION_KEY = "lembar.version"
+
+// Episode CloudStream yang tersimpan sebelum memo diisi hanya punya musim dan versi di namanya
+private val seasonInName = Regex("""^S(\d+) """)
+private val versionInName = Regex("""\[(Subbed|Dubbed|None)]$""")
+
+/** Musim episode; yang tanpa keterangan dianggap musim 1, dan musim 0 (spesial) ditaruh paling akhir. */
+private val SEpisode.season: Int
+    get() {
+        val number = (memo[SEASON_KEY] as? JsonPrimitive)?.intOrNull
+            ?: seasonInName.find(name)?.groupValues?.get(1)?.toIntOrNull()
+            ?: 1
+        return if (number == 0) Int.MAX_VALUE else number
+    }
+
+/** Sub atau dub, atau null kalau sumbernya tidak membedakan. */
+private val SEpisode.version: String?
+    get() = (memo[VERSION_KEY] as? JsonPrimitive)?.contentOrNull
+        ?: versionInName.find(name)?.groupValues?.get(1)
+
+private fun SEpisode.sameVersionAs(other: SEpisode): Boolean {
+    val mine = version
+    val theirs = other.version
+    return mine == null || theirs == null || mine == theirs
+}
+
 /** Episode yang diputar beserta urutan tontonnya (lama ke baru). */
 data class PlayQueue(
     // null kalau ekstensinya sudah tidak ada; file unduhan tetap bisa diputar
@@ -73,20 +103,21 @@ data class PlayQueue(
     val progressKey get() = anime.episodeKey(episode)
     val historyEntry get() = HistoryEntry(anime, episode.name, System.currentTimeMillis())
 
-    fun previousIndex(): Int? {
-        val number = episode.episode_number
-        return (index - 1 downTo 0).firstOrNull { number < 0 || episodes[it].episode_number < number }
-    }
+    fun previousIndex(): Int? = (index - 1 downTo 0).firstOrNull { comesAfter(episode, episodes[it]) }
 
-    fun nextIndex(): Int? {
-        val number = episode.episode_number
-        // Lewati versi lain (sub/dub) dari nomor episode yang sama
-        return (index + 1 until episodes.size).firstOrNull { number < 0 || episodes[it].episode_number > number }
+    fun nextIndex(): Int? = (index + 1 until episodes.size).firstOrNull { comesAfter(episodes[it], episode) }
+
+    // Tidak pindah antara sub dan dub, dan nomor yang berulang dibedakan lewat musimnya
+    private fun comesAfter(later: SEpisode, earlier: SEpisode): Boolean = when {
+        !later.sameVersionAs(earlier) -> false
+        later.season != earlier.season -> later.season > earlier.season
+        else -> episode.episode_number < 0 || later.episode_number > earlier.episode_number
     }
 }
 
 /** Sumber biasanya memberi episode terbaru lebih dulu. */
 fun watchOrder(episodes: List<SEpisode>): List<SEpisode> {
     val oldestFirst = episodes.reversed()
-    return if (oldestFirst.all { it.episode_number >= 0 }) oldestFirst.sortedBy { it.episode_number } else oldestFirst
+    if (oldestFirst.any { it.episode_number < 0 }) return oldestFirst
+    return oldestFirst.sortedWith(compareBy<SEpisode> { it.season }.thenBy { it.episode_number })
 }
