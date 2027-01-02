@@ -18,6 +18,10 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
 - Tombol Berikutnya dan Sebelumnya tidak lagi lompat ke musim lain atau berpindah antara sub dan dub
 - Video pendek palsu dari server tidak lagi diputar atau dianggap sudah ditonton; server lain dicoba dulu
 - Subtitle menyala sendiri, dan yang terlambat ditemukan ikut dimuat
+- Unduhan streaming di data seluler kini menunggu Wi-Fi, bukan gagal, dan tetap berjalan walau aplikasi ditinggal
+- Unduhan anime yang gagal punya tombol "Coba lagi"
+- Ganti server tidak lagi membuat video mundur
+- Video yang audionya terpisah kini bersuara, termasuk hasil unduhannya
 - Tab Ekstensi tidak lagi menampilkan "Gagal memuat toko ekstensi" untuk repo CloudStream
 - Sampul anime dari plugin CloudStream kini dimuat seperti di aplikasi CloudStream
 - Video dari plugin CloudStream muncul begitu satu server ditemukan, dan kegagalannya kini menyebutkan penyebabnya

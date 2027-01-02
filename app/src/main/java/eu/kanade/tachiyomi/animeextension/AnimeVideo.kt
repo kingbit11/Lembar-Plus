@@ -8,6 +8,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineScope
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
+import androidx.media3.common.MimeTypes
 import androidx.core.net.toUri
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.Hoster
@@ -260,6 +262,13 @@ fun List<Track>.defaultSubtitle(): Track? =
         ?: firstOrNull { subtitleLanguage(it.lang) == "en" }
         ?: firstOrNull()
 
+/** Jenis HLS/DASH menurut alamatnya; null untuk file biasa. */
+internal fun streamMime(url: String): String? = when {
+    ".m3u8" in url -> MimeTypes.APPLICATION_M3U8
+    ".mpd" in url -> MimeTypes.APPLICATION_MPD
+    else -> null
+}
+
 fun Video.isDirectFile(): Boolean =
     videoUrl.startsWith("http") && ".m3u8" !in videoUrl && ".mpd" !in videoUrl && !usesHttpServer()
 
@@ -290,4 +299,8 @@ fun playExternal(context: Context, source: AnimeSource, video: Video, title: Str
         }
     }
     context.startActivity(intent)
+    // Tidak ada cara baku mengirim audio terpisah ke pemutar luar
+    if (video.audioTracks.isNotEmpty()) {
+        Toast.makeText(context, "Audio video ini terpisah, pemutar luar bisa tanpa suara", Toast.LENGTH_LONG).show()
+    }
 }

@@ -2,7 +2,6 @@ package eu.kanade.tachiyomi.animeextension
 
 import android.app.DownloadManager
 import android.content.Context
-import android.net.ConnectivityManager
 import androidx.media3.common.MimeTypes
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.cache.CacheDataSource
@@ -12,6 +11,18 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.offline.DefaultDownloaderFactory
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.Downloader
+import androidx.work.Constraints
+import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.workDataOf
+import eu.kanade.tachiyomi.util.system.connectivityManager
+import eu.kanade.tachiyomi.util.system.isOnline
+import eu.kanade.tachiyomi.util.system.workManager
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runInterruptible
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Headers
@@ -85,7 +96,21 @@ data class DownloadItem(
     val headers: Map<String, String> = emptyMap(),
     val done: Boolean = false,
     val memo: JsonObject = JsonObject(emptyMap()),
+    // Audio yang terpisah dari videonya; ikut disimpan di cache
+    val audio: List<String> = emptyList(),
+    // Diisi kalau unduhan di cache gagal
+    val error: String? = null,
 )
+
+// Semua alamat yang disimpan di cache
+private val DownloadItem.parts get() = listOfNotNull(stream) + audio
+
+private fun DownloadItem.toEpisode(owner: SavedAnime) = SEpisode.create().also {
+    it.url = key.removePrefix("${owner.sourceId}|${owner.url}|")
+    it.name = episodeName.ifEmpty { title.removePrefix("${owner.title} - ") }
+    it.episode_number = episodeNumber
+    it.memo = memo
+}
 
 /** Unduhan versi sebelumnya hanya menyimpan kunci dan judul, jadi animenya dicari dari [known]. */
 private fun DownloadItem.animeFrom(known: List<SavedAnime>): SavedAnime {
@@ -123,17 +148,19 @@ object AnimeDownloads {
         savePending(app, key, item)
         jobs[key] = scope.launch {
             try {
-                // File langsung didahulukan; kalau tidak ada baru HLS/DASH
+                // File langsung yang sudah bersuara didahulukan; kalau tidak ada baru yang lain
                 val video = gate.withPermit {
-                    val found = fastVideo(source, episode) { it.isDirectFile() }
+                    val found = fastVideo(source, episode) { it.isDirectFile() && it.audioTracks.isEmpty() }
                         ?: fastVideo(source, episode) { it.videoUrl.startsWith("http") && !it.usesHttpServer() }
                     found?.let { (video, label) -> completeSubtitles(source, episode, video, label) }
                 } ?: error("tidak ada video yang bisa diunduh")
                 val headers = video.headers ?: (source as? AnimeHttpSource)?.headers
                 val client = (source as? AnimeHttpSource)?.client ?: OkHttpClient()
-                val stream = if (video.isDirectFile()) null else bestVariant(video.videoUrl, headers, client)
+                // Pengunduh Android hanya mengambil satu file, jadi audio terpisah masuk jalur cache
+                val singleFile = video.isDirectFile() && video.audioTracks.isEmpty()
+                val stream = if (singleFile) null else bestVariant(video.videoUrl, headers, client)
                 jobs.remove(key)
-                enqueue(app, source, video, item.copy(stream = stream), client)
+                enqueue(app, source, video, item.copy(stream = stream, audio = video.audioTracks.map { it.url }))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -157,17 +184,21 @@ object AnimeDownloads {
         preferences(app).readList<DownloadItem>("pending").forEach { item ->
             val anime = item.anime ?: return@forEach
             val source = sources.firstOrNull { it.id == anime.sourceId } ?: return@forEach
-            val episode = SEpisode.create().also {
-                it.url = item.key.removePrefix("${anime.sourceId}|${anime.url}|")
-                it.name = item.episodeName
-                it.episode_number = item.episodeNumber
-                it.memo = item.memo
-            }
-            queue(app, source, anime, episode)
+            queue(app, source, anime, item.toEpisode(anime))
         }
-        read(app).filter { it.stream != null && !it.done }.forEach { item ->
-            val source = sources.firstOrNull { it.id == item.anime?.sourceId } as? AnimeHttpSource
-            if (source != null) download(app, item, source.client)
+        read(app).filter { it.stream != null && !it.done && it.error == null }.forEach { schedule(app, it) }
+    }
+
+    /** Videonya dicari ulang, karena link lama sering sudah kedaluwarsa. */
+    fun retry(context: Context, source: AnimeSource?, anime: SavedAnime, item: DownloadItem) {
+        if (source == null) {
+            Toast.makeText(context, "Ekstensi tidak terpasang", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val episode = item.toEpisode(anime)
+        scope.launch {
+            forgetVideos(source, episode)
+            queue(context.applicationContext, source, anime, episode)
         }
     }
 
@@ -200,40 +231,92 @@ object AnimeDownloads {
             }.getOrDefault(url)
         }
 
-    private fun downloader(context: Context, item: DownloadItem, client: OkHttpClient): Downloader {
+    private fun downloader(context: Context, item: DownloadItem, url: String, client: OkHttpClient): Downloader {
         val http = OkHttpDataSource.Factory(client.newBuilder().callTimeout(0, TimeUnit.SECONDS).build())
             .setDefaultRequestProperties(item.headers)
         val data = CacheDataSource.Factory().setCache(cache(context)).setUpstreamDataSourceFactory(http)
-        val url = item.stream.orEmpty()
+        // Video tanpa audio terpisah yang masuk jalur cache pasti HLS/DASH, walau alamatnya tanpa akhiran
+        val onlyStream = url == item.stream && item.audio.isEmpty()
         val request = DownloadRequest.Builder(url, url.toUri())
-            .setMimeType(if (".mpd" in url) MimeTypes.APPLICATION_MPD else MimeTypes.APPLICATION_M3U8)
+            .setMimeType(streamMime(url) ?: MimeTypes.APPLICATION_M3U8.takeIf { onlyStream })
             .build()
         return DefaultDownloaderFactory(data, Executor { it.run() }).createDownloader(request)
     }
 
-    // Persentase unduhan HLS/DASH yang sedang berjalan
+    // Persentase unduhan di cache yang sedang berjalan
     private val progress = ConcurrentHashMap<Long, Int>()
 
-    private fun download(context: Context, item: DownloadItem, client: OkHttpClient) {
-        if (progress.putIfAbsent(item.id, 0) != null) return
-        jobs[item.key] = scope.launch {
-            try {
-                val wifiOnly = context.appGraph.downloadPreferences.downloadOnlyOverWifi.get()
-                val network = context.getSystemService(ConnectivityManager::class.java)
-                runInterruptible(Dispatchers.IO) {
-                    downloader(context, item, client).download { _, _, percent ->
-                        check(!wifiOnly || !network.isActiveNetworkMetered) { "menunggu Wi-Fi" }
-                        progress[item.id] = percent.toInt().coerceIn(0, 100)
+    // Supaya segmen baru dihapus setelah penulisnya benar-benar berhenti
+    private val running = ConcurrentHashMap<Long, Job>()
+
+    private fun workName(key: String) = "anime_stream:$key"
+
+    private fun schedule(context: Context, item: DownloadItem) {
+        val wifiOnly = context.appGraph.downloadPreferences.downloadOnlyOverWifi.get()
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+            .build()
+        val request = OneTimeWorkRequestBuilder<AnimeStreamWorker>()
+            .setConstraints(constraints)
+            .setInputData(workDataOf(AnimeStreamWorker.KEY to item.key))
+            .build()
+        // Yang berjalan dibiarkan; yang menunggu diganti supaya mengikuti setelan Wi-Fi terbaru
+        val policy = if (running.containsKey(item.id)) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
+        context.workManager.enqueueUniqueWork(workName(item.key), policy, request)
+    }
+
+    /** Dijalankan [AnimeStreamWorker]. Kalau dihentikan, lanjutannya memakai segmen yang sudah ada. */
+    suspend fun downloadStream(context: Context, item: DownloadItem): ListenableWorker.Result {
+        val job = currentCoroutineContext().job
+        running[item.id] = job
+        progress[item.id] = 0
+        return try {
+            val source = item.anime?.let { AnimeExtensionLoader.httpSource(context, it.sourceId) }
+            val client = source?.client ?: OkHttpClient()
+            runInterruptible(Dispatchers.IO) {
+                val parts = item.parts
+                parts.forEachIndexed { index, url ->
+                    downloader(context, item, url, client).download { _, _, percent ->
+                        job.ensureActive()
+                        val total = index * 100 + percent.coerceIn(0f, 100f)
+                        progress[item.id] = (total / parts.size).toInt()
                     }
                 }
-                write(context, read(context).map { if (it.id == item.id) it.copy(done = true) else it })
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Toast.makeText(context, "Gagal mengunduh ${item.title}: ${e.message}", Toast.LENGTH_LONG).show()
-            } finally {
-                progress.remove(item.id)
             }
+            update(context, item.id) { it.copy(done = true) }
+            ListenableWorker.Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            job.ensureActive()
+            // Jaringan yang putus atau pindah ke data seluler ditunggu, bukan dianggap gagal
+            if (networkWait(context) != null) {
+                ListenableWorker.Result.retry()
+            } else {
+                val reason = e.message ?: e.javaClass.simpleName
+                update(context, item.id) { it.copy(error = reason) }
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(context, "Gagal mengunduh ${item.title}: $reason", Toast.LENGTH_LONG).show()
+                }
+                ListenableWorker.Result.failure()
+            }
+        } finally {
+            if (running.remove(item.id, job)) progress.remove(item.id)
+        }
+    }
+
+    private suspend fun update(context: Context, id: Long, change: (DownloadItem) -> DownloadItem) =
+        withContext(Dispatchers.Main) {
+            write(context, read(context).map { if (it.id == id) change(it) else it })
+        }
+
+    /** Apa yang ditunggu unduhan; null kalau jaringannya sudah cocok. */
+    fun networkWait(context: Context): String? {
+        val wifiOnly = context.appGraph.downloadPreferences.downloadOnlyOverWifi.get()
+        return when {
+            !context.isOnline() -> "Menunggu jaringan"
+            wifiOnly && context.connectivityManager.isActiveNetworkMetered -> "Menunggu Wi-Fi"
+            else -> null
         }
     }
 
@@ -290,7 +373,7 @@ object AnimeDownloads {
 
     fun find(context: Context, key: String) = read(context).firstOrNull { it.key == key }
 
-    private fun enqueue(context: Context, source: AnimeSource, video: Video, item: DownloadItem, client: OkHttpClient) {
+    private fun enqueue(context: Context, source: AnimeSource, video: Video, item: DownloadItem) {
         val url = video.videoUrl
         val headers = video.headers ?: (source as? AnimeHttpSource)?.headers
         val wifiOnly = context.appGraph.downloadPreferences.downloadOnlyOverWifi.get()
@@ -308,7 +391,7 @@ object AnimeDownloads {
             return manager(context).enqueue(request)
         }
 
-        delete(context, item.key, keep = item.stream)
+        delete(context, item.key, keep = item.parts)
         val id = if (item.stream == null) start(url, item.title, "anime_$stamp.mp4") else -stamp
         // Subtitle yang gagal tidak membatalkan unduhan videonya
         val subtitles = video.subtitleTracks.mapIndexedNotNull { index, track ->
@@ -321,29 +404,31 @@ object AnimeDownloads {
         }
         val saved = item.copy(id = id, subtitles = subtitles, headers = headers?.toMap().orEmpty())
         write(context, read(context) + saved)
-        if (saved.stream != null) download(context, saved, client)
+        if (saved.stream != null) schedule(context, saved)
     }
 
     /** Membatalkan unduhan sekaligus menghapus filenya. */
     fun remove(context: Context, key: String) {
-        val job = jobs.remove(key)
-        job?.cancel()
+        jobs.remove(key)?.cancel()
         pending = pending - key
         savePending(context, key, null)
-        delete(context, key, job)
+        delete(context, key)
     }
 
-    private fun delete(context: Context, key: String, job: Job? = null, keep: String? = null) {
+    private fun delete(context: Context, key: String, keep: List<String> = emptyList()) {
         val item = find(context, key) ?: return
         manager(context).remove(item.id, *item.subtitles.map { it.id }.toLongArray())
         write(context, read(context) - item)
+        if (item.stream == null) return
+        val app = context.applicationContext
+        app.workManager.cancelUniqueWork(workName(key))
+        val job = running[item.id]
+        job?.cancel()
         // Saat diantrekan ulang dengan alamat sama, segmen yang sudah ada dipakai lagi
-        if (item.stream != null && item.stream != keep) {
-            val app = context.applicationContext
-            scope.launch(Dispatchers.IO) {
-                job?.join()
-                runCatching { downloader(app, item, OkHttpClient()).remove() }
-            }
+        val stale = item.parts - keep.toSet()
+        scope.launch(Dispatchers.IO) {
+            job?.join()
+            stale.forEach { runCatching { downloader(app, item, it, OkHttpClient()).remove() } }
         }
     }
 
@@ -367,11 +452,12 @@ object AnimeDownloads {
                     put(number(DownloadManager.COLUMN_ID), state to progress)
                 }
                 read(context).filter { it.id in ids && it.stream != null }.forEach { item ->
-                    val running = this@AnimeDownloads.progress[item.id]
+                    val percent = this@AnimeDownloads.progress[item.id]
                     val state = when {
                         item.done -> Download.State.DOWNLOADED to 100
-                        running != null -> Download.State.DOWNLOADING to running
-                        else -> Download.State.ERROR to 0
+                        percent != null -> Download.State.DOWNLOADING to percent
+                        item.error != null -> Download.State.ERROR to 0
+                        else -> Download.State.QUEUE to 0
                     }
                     put(item.id, state)
                 }
@@ -393,7 +479,12 @@ object AnimeDownloads {
                     .takeIf { it.length() > 0 }
                     ?.let { Track(Uri.fromFile(it).toString(), subtitle.lang) }
             }
-            Video(videoUrl = uri, videoTitle = LOCAL_VIDEO_TITLE, subtitleTracks = subtitles)
+            Video(
+                videoUrl = uri,
+                videoTitle = LOCAL_VIDEO_TITLE,
+                subtitleTracks = subtitles,
+                audioTracks = item.audio.map { Track(it, "Audio") },
+            )
         }
 
     /** Episode yang sudah selesai diunduh, terbaru di atas seperti daftar dari sumber. */
@@ -402,14 +493,7 @@ object AnimeDownloads {
         return read(context)
             .filter { it.key.startsWith(prefix) }
             .filter { if (it.stream != null) it.done else manager(context).getUriForDownloadedFile(it.id) != null }
-            .map { item ->
-                SEpisode.create().also {
-                    it.url = item.key.removePrefix(prefix)
-                    it.name = item.episodeName.ifEmpty { item.title.removePrefix("${anime.title} - ") }
-                    it.episode_number = item.episodeNumber
-                    it.memo = item.memo
-                }
-            }
+            .map { it.toEpisode(anime) }
             .sortedWith(
                 compareByDescending<SEpisode> { it.episode_number }
                     .thenComparator { first, second -> second.name.compareToCaseInsensitiveNaturalOrder(first.name) },
@@ -443,8 +527,17 @@ fun AnimeQueue(contentPadding: PaddingValues, library: AnimeLibrary, sources: Li
     val statuses by rememberDownloadStatuses(downloads)
     val pending = AnimeDownloads.pending.toList()
 
+    fun animeOf(item: DownloadItem) =
+        item.animeFrom(library.entries + WatchHistory.read(context).map { it.anime })
+
+    fun retry(item: DownloadItem) {
+        val anime = animeOf(item)
+        val source = sources.firstOrNull { it.id == anime.sourceId }
+        AnimeDownloads.retry(context, source, anime, item)
+    }
+
     fun watch(item: DownloadItem) {
-        val anime = item.animeFrom(library.entries + WatchHistory.read(context).map { it.anime })
+        val anime = animeOf(item)
         val episodes = watchOrder(AnimeDownloads.episodes(context, anime))
         val index = episodes.indexOfFirst { anime.episodeKey(it) == item.key }
         val video = AnimeDownloads.localVideo(context, item.key)
@@ -486,16 +579,19 @@ fun AnimeQueue(contentPadding: PaddingValues, library: AnimeLibrary, sources: Li
                 },
             )
         }
-        items(downloads) { item ->
+        // Yang sedang dicari ulang sudah tampil di atas
+        items(downloads.filter { it.key !in AnimeDownloads.pending }) { item ->
             val status = statuses[item.id]
             val text = when (status?.first) {
                 Download.State.DOWNLOADED -> "Selesai"
-                Download.State.ERROR -> "Gagal"
+                Download.State.ERROR -> listOfNotNull("Gagal", item.error).joinToString(": ")
                 Download.State.DOWNLOADING -> "Mengunduh ${status?.second ?: 0}%"
                 null -> if (item.id in statuses) "File tidak ditemukan" else "Memuat…"
-                else -> "Menunggu"
+                else -> AnimeDownloads.networkWait(context) ?: "Menunggu"
             }
             val finished = status?.first == Download.State.DOWNLOADED
+            val missing = status == null && item.id in statuses
+            val failed = status?.first == Download.State.ERROR || missing
             ListItem(
                 modifier = Modifier.clickable(enabled = finished) { watch(item) },
                 headlineContent = { Text(item.title) },
@@ -503,6 +599,7 @@ fun AnimeQueue(contentPadding: PaddingValues, library: AnimeLibrary, sources: Li
                 trailingContent = {
                     Row {
                         if (finished) TextButton(onClick = { watch(item) }) { Text("Putar") }
+                        if (failed) TextButton(onClick = { retry(item) }) { Text("Coba lagi") }
                         TextButton(onClick = { AnimeDownloads.remove(context, item.key) }) { Text("Hapus") }
                     }
                 },

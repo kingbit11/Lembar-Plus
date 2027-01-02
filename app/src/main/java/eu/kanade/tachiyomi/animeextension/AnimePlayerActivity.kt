@@ -50,6 +50,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.ui.PlayerView
 import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.model.ChapterType
@@ -164,6 +165,7 @@ class AnimePlayerActivity :
 
     private var player: ExoPlayer? = null
     private var http: OkHttpDataSource.Factory? = null
+    private var mediaSources: DefaultMediaSourceFactory? = null
     private var queue: PlayQueue? = null
     private var playerView: PlayerView? = null
     private var prefetch: Job? = null
@@ -242,14 +244,15 @@ class AnimePlayerActivity :
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
+        // Unduhan HLS/DASH dibaca dari cache; pemutar tidak menulis ke sana
+        val data = CacheDataSource.Factory()
+            .setCache(AnimeDownloads.cache(this))
+            .setUpstreamDataSourceFactory(DefaultDataSource.Factory(this, factory))
+            .setCacheWriteDataSinkFactory(null)
+        val sources = DefaultMediaSourceFactory(data)
+        mediaSources = sources
         val exo = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(
-                // Unduhan HLS/DASH dibaca dari cache; pemutar tidak menulis ke sana
-                CacheDataSource.Factory()
-                    .setCache(AnimeDownloads.cache(this))
-                    .setUpstreamDataSourceFactory(DefaultDataSource.Factory(this, factory))
-                    .setCacheWriteDataSinkFactory(null),
-            ))
+            .setMediaSourceFactory(sources)
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             // Berbagi fokus audio dengan aplikasi lain, dan jeda saat headset dicabut
@@ -554,16 +557,16 @@ class AnimePlayerActivity :
         startAt = start ?: WatchProgress.read(this, current.progressKey).coerceAtLeast(0L)
         // Baru diputar setelah durasinya diperiksa di verify()
         exo.playWhenReady = false
-        exo.setMediaItem(mediaItem(video), startAt)
+        setVideo(exo, video, startAt)
         exo.prepare()
         toast(current.title)
     }
 
     private fun mediaItem(video: Video): MediaItem {
-        val url = video.videoUrl
         val enabled = video.subtitleTracks.defaultSubtitle()
-        val item = MediaItem.Builder()
-            .setUri(url)
+        return MediaItem.Builder()
+            .setUri(video.videoUrl)
+            .setMimeType(streamMime(video.videoUrl))
             .setSubtitleConfigurations(
                 video.subtitleTracks.map {
                     MediaItem.SubtitleConfiguration.Builder(it.url.toUri())
@@ -574,9 +577,19 @@ class AnimePlayerActivity :
                         .build()
                 },
             )
-        if (url.contains(".m3u8")) item.setMimeType(MimeTypes.APPLICATION_M3U8)
-        if (url.contains(".mpd")) item.setMimeType(MimeTypes.APPLICATION_MPD)
-        return item.build()
+            .build()
+    }
+
+    // Sebagian server memisahkan audio dari videonya; tanpa digabung videonya bisu
+    private fun setVideo(exo: ExoPlayer, video: Video, position: Long) {
+        val factory = mediaSources ?: return
+        val picture = factory.createMediaSource(mediaItem(video))
+        val sounds = video.audioTracks.map {
+            val item = MediaItem.Builder().setUri(it.url).setMimeType(streamMime(it.url)).build()
+            factory.createMediaSource(item)
+        }
+        val source = if (sounds.isEmpty()) picture else MergingMediaSource(true, picture, *sounds.toTypedArray())
+        exo.setMediaSource(source, position)
     }
 
     private fun verify(exo: ExoPlayer) {
@@ -672,7 +685,7 @@ class AnimePlayerActivity :
             if (complete === video || stopped) return@launch
             currentVideo = complete
             // Subtitle hanya bisa ditambah dengan memuat ulang di posisi yang sama
-            exo.setMediaItem(mediaItem(complete), exo.currentPosition)
+            setVideo(exo, complete, exo.currentPosition)
         }
     }
 
@@ -703,9 +716,6 @@ class AnimePlayerActivity :
         switching = true
         fakeSearch?.cancel()
         rejected.clear()
-        // Episode yang sama (coba lagi atau ganti server) dilanjutkan dari posisi sekarang
-        val position = if (verified) player?.currentPosition else startAt
-        val start = if (index == current.index) position else null
         lifecycleScope.launch {
             try {
                 val episode = current.episodes[index]
@@ -713,6 +723,10 @@ class AnimePlayerActivity :
                 val local = if (option == null) AnimeDownloads.localVideo(this@AnimePlayerActivity, key) else null
                 // Label server tetap dipakai setelah memutar file, untuk episode daring berikutnya
                 val (video, videoLabel) = if (local != null) local to label else stream(current.source, episode, option)
+                // Episode yang sama (coba lagi atau ganti server) dilanjutkan dari posisi sekarang.
+                // Dibaca setelah server baru siap, karena video lama terus berjalan selama dicari.
+                val position = if (verified) player?.currentPosition else startAt
+                val start = if (index == current.index) position else null
                 saveProgress()
                 val old = current.progressKey
                 current.index = index
