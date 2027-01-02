@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.ui.browse.extension
 
+import eu.kanade.presentation.browse.components.UninstallMany
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -33,6 +34,7 @@ fun extensionsTab(
 
     val updatesCount by extensionsViewModel.updatesCount.collectAsStateWithLifecycle()
     var privateExtensionToUninstall by remember { mutableStateOf<Extension.Installed?>(null) }
+    var removeMany by remember { mutableStateOf(false) }
     var showUnsupportedDialog by remember { mutableStateOf(false) }
     val installExtension = { extension: Extension.Available ->
         if (extension.libVersion in ExtensionLoader.SUPPORTED_LIB_VERSIONS) {
@@ -48,6 +50,10 @@ fun extensionsTab(
         searchEnabled = true,
         actions = listOf(
             AppBar.OverflowAction(
+                title = "Hapus beberapa ekstensi",
+                onClick = { removeMany = true },
+            ),
+            AppBar.OverflowAction(
                 title = stringResource(MR.strings.action_filter),
                 onClick = { navigator.push(ExtensionFilterRoute) },
             ),
@@ -61,6 +67,23 @@ fun extensionsTab(
 
             BackHandler(enabled = state.searchQuery != null) {
                 extensionsViewModel.search(null)
+            }
+
+            val installed = state.items.values.flatten()
+                .map { it.extension }
+                .filterIsInstance<Extension.Installed>()
+            UninstallMany(
+                show = removeMany,
+                extensions = installed.map { it.pkgName to it.name },
+                onDismiss = { removeMany = false },
+            ) { pkg ->
+                val extension = installed.firstOrNull { it.pkgName == pkg }
+                if (extension != null && !context.isPackageInstalled(pkg)) {
+                    extensionsViewModel.uninstallExtension(extension)
+                    true
+                } else {
+                    false
+                }
             }
 
             ExtensionScreen(

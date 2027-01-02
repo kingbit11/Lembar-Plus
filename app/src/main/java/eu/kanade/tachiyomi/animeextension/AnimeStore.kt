@@ -1,5 +1,9 @@
 package eu.kanade.tachiyomi.animeextension
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.material3.FilterChip
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -194,6 +198,12 @@ internal fun InstallButton(pkgName: String, label: String, onClick: () -> Unit, 
     }
 }
 
+internal fun storeUrls(context: Context): List<String> {
+    val p = context.getSharedPreferences("anime_store", Context.MODE_PRIVATE)
+    return (p.getStringSet("urls", null).orEmpty() + p.getString("url", null).orEmpty())
+        .filter { it.isNotBlank() }.sorted()
+}
+
 @Composable
 fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Unit) {
     val context = LocalContext.current
@@ -212,7 +222,10 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Uni
     }
 
     LaunchedEffect(url, request) {
-        if (url.isEmpty()) return@LaunchedEffect
+        if (url.isEmpty()) {
+            loading = false
+            return@LaunchedEffect
+        }
         loading = true
         message = null
         try {
@@ -230,7 +243,27 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Uni
         loading = false
     }
 
+    var stores by remember { mutableStateOf(storeUrls(context)) }
+    fun show(next: String) {
+        url = next
+        input = next
+        preferences.edit().putString("url", next).putStringSet("urls", stores.toSet()).apply()
+        extensions = emptyList()
+        cloudStream = null
+        message = null
+        request++
+    }
+
     Column(Modifier.padding(contentPadding)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(stores) { saved ->
+                FilterChip(
+                    selected = saved == url,
+                    onClick = { show(saved) },
+                    label = { Text(saved.removePrefix("https://").removePrefix("raw.githubusercontent.com/").take(28)) },
+                )
+            }
+        }
         val field = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
         OutlinedTextField(
             value = input,
@@ -239,16 +272,25 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Uni
             singleLine = true,
             modifier = field,
         )
-        TextButton(
-            onClick = {
-                url = input.trim()
-                preferences.edit().putString("url", url).apply()
-                extensions = emptyList()
-                cloudStream = null
-                request++
-            },
-            modifier = Modifier.padding(horizontal = 8.dp),
-        ) { Text("Muat toko") }
+        Row(Modifier.padding(horizontal = 8.dp)) {
+            TextButton(
+                onClick = {
+                    val next = input.trim()
+                    if (next.isNotEmpty()) {
+                        stores = (stores + next).distinct()
+                        show(next)
+                    }
+                },
+            ) { Text("Tambah / muat toko") }
+            if (url in stores) {
+                TextButton(
+                    onClick = {
+                        stores = stores - url
+                        show(stores.firstOrNull().orEmpty())
+                    },
+                ) { Text("Hapus toko") }
+            }
+        }
         if (extensions.isNotEmpty()) {
             OutlinedTextField(
                 value = query,

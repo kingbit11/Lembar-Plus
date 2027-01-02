@@ -1,5 +1,6 @@
 package eu.kanade.tachiyomi.animeextension
 
+import eu.kanade.presentation.browse.components.UninstallMany
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
@@ -325,19 +326,24 @@ fun AnimeBrowseTab(
     val lastUsed = preferences.getString("last", null)
     var showFilter by remember { mutableStateOf(false) }
     var store by remember { mutableStateOf(emptyList<StoreExtension>()) }
-    val storeUrl = remember {
-        context.getSharedPreferences("anime_store", Context.MODE_PRIVATE).getString("url", null).orEmpty()
-    }
+    val savedStores = remember { storeUrls(context) }
+    var removeMany by remember { mutableStateOf(false) }
 
-    LaunchedEffect(storeUrl) {
-        if (storeUrl.isEmpty()) return@LaunchedEffect
-        try {
-            store = fetchStore(context, storeUrl)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            Toast.makeText(context, "Gagal memuat toko ekstensi", Toast.LENGTH_SHORT).show()
+    LaunchedEffect(savedStores) {
+        var failed = false
+        val found = savedStores.flatMap {
+            try {
+                fetchStore(context, it)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                failed = true
+                emptyList()
+            }
         }
+        // Ekstensi yang ada di beberapa toko: pakai versi terbaru
+        store = found.sortedByDescending { it.versionCode }.distinctBy { it.pkgName }.sortedBy { it.name.lowercase() }
+        if (failed) Toast.makeText(context, "Sebagian toko gagal dimuat", Toast.LENGTH_SHORT).show()
     }
 
     fun open(source: AnimeSource, listing: AnimeListing) {
@@ -416,11 +422,34 @@ fun AnimeBrowseTab(
                 ),
             ),
             content = { padding, _ ->
+                UninstallMany(
+                    show = removeMany,
+                    extensions = installed.map { it.pkgName to it.name },
+                    onDismiss = { removeMany = false },
+                ) { pkg ->
+                    if (pkg.startsWith("cs:")) {
+                        CloudStreamPlugins.remove(context, pkg.removePrefix("cs:"))
+                        onChanged()
+                        true
+                    } else {
+                        false
+                    }
+                }
                 LazyColumn(contentPadding = padding) {
                     if (extensions.isEmpty() && store.isEmpty()) {
                         item { TextButton(onClick = onStore) { Text("Buka toko ekstensi") } }
                     }
-                    if (updates.isNotEmpty()) item { GroupTitle("Pembaruan tersedia") }
+                    if (updates.isNotEmpty()) {
+                        item {
+                            GroupTitle("Pembaruan tersedia")
+                            TextButton(
+                                onClick = {
+                                    updates.forEach { e -> byPackage[e.pkgName]?.let { install(context, it, onChanged) } }
+                                },
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                            ) { Text("Perbarui semua") }
+                        }
+                    }
                     items(updates) { extension ->
                         ExtensionRow(
                             extension = extension,
@@ -429,7 +458,14 @@ fun AnimeBrowseTab(
                             onUpdate = { byPackage[extension.pkgName]?.let { install(context, it, onChanged) } },
                         )
                     }
-                    if (installed.isNotEmpty()) item { GroupTitle("Terpasang") }
+                    if (installed.isNotEmpty()) {
+                        item {
+                            GroupTitle("Terpasang")
+                            TextButton(onClick = { removeMany = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                                Text("Pilih & hapus")
+                            }
+                        }
+                    }
                     items(installed) { extension ->
                         ExtensionRow(extension, onTrust = { onTrust(extension) }, onChanged = onChanged)
                     }

@@ -1,5 +1,7 @@
 package eu.kanade.tachiyomi.animeextension
 
+import eu.kanade.presentation.browse.components.SearchHistoryRow
+import eu.kanade.presentation.browse.components.addSearch
 import androidx.compose.runtime.mutableStateListOf
 import android.content.Context
 import androidx.compose.foundation.layout.Box
@@ -105,6 +107,7 @@ fun AnimeGlobalSearch(
         }
     }
 
+    val context = LocalContext.current
     LazyColumn(contentPadding = contentPadding) {
         item {
             OutlinedTextField(
@@ -116,11 +119,19 @@ fun AnimeGlobalSearch(
                 keyboardActions = KeyboardActions(
                     onSearch = {
                         state.submitted = state.text.trim()
+                        addSearch(context, "anime", state.submitted)
                         state.retryFailed()
                     },
                 ),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
             )
+            if (state.submitted.isBlank()) {
+                SearchHistoryRow("anime") {
+                    state.text = it
+                    state.submitted = it
+                    state.retryFailed()
+                }
+            }
         }
         if (state.submitted.isNotBlank()) {
             sources.forEach { source ->
