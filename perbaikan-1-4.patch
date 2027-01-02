@@ -1,0 +1,919 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index af8e85d9fbdeb80adeb2d9605a92d8cf08babbde..6979a738946a3a2ce7c9622631db0d0bad464396 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -13,6 +13,9 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ ## [Belum dirilis]
+ ### Ditambahkan
+ - Toko ekstensi anime kini bisa memakai repo CloudStream
++- Toko CloudStream punya kotak cari dan saringan bahasa
++- Kualitas bawaan untuk memutar dan mengunduh anime kini bisa dipilih
++- Pemutar anime pindah sendiri ke server lain kalau videonya gagal
+ 
+ ### Diperbaiki
+ - Tab Ekstensi tidak lagi menampilkan "Gagal memuat toko ekstensi" untuk repo CloudStream
+@@ -22,6 +25,7 @@ The format is a modified version of [Keep a Changelog](https://keepachangelog.co
+ - Episode yang namanya sama kini diberi nomor
+ - Plugin tidak lagi menghapus cookie login sumber lain
+ - Aplikasi tidak lagi crash saat menyimpan halaman komik
++- Pesan gagal pada anime kini memakai bahasa sehari-hari, bukan kode teknis
+ 
+ ## [Unreleased]
+ ### Fixed
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+index 5bc252a1281d07c1233942d1291e12375fc4a8e2..47896c83d81ee99c26ecee97ac5fc7a4dc2404dc 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeBrowse.kt
+@@ -235,7 +235,7 @@ private fun ExtensionRow(
+                 ?.takeIf { extension.pkgName.startsWith("cs:") }
+                 ?.let {
+                     Text(
+-                        text = "Gagal dimuat: $it",
++                        text = "Plugin tidak bisa dimuat. Coba perbarui atau pasang ulang.",
+                         maxLines = 3,
+                         overflow = TextOverflow.Ellipsis,
+                         style = MaterialTheme.typography.labelSmall,
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+index 5b9972214c0183750c3dcb57122f420dd17ad063..16d2064c37f2b5befefc3243b596233b4d6655ad 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDetail.kt
+@@ -91,8 +91,6 @@ private class Detail(
+     val offline: Boolean = false,
+ )
+ 
+-private fun Throwable.readable() = message ?: javaClass.simpleName
+-
+ @Composable
+ fun AnimeDetail(
+     source: AnimeSource,
+@@ -277,7 +275,7 @@ fun AnimeDetail(
+                 }
+             } else if (error != null) {
+                 item {
+-                    TextButton(onClick = { retry++ }) { Text("Gagal: $error. Coba lagi") }
++                    TextButton(onClick = { retry++ }) { Text("$error\nKetuk untuk coba lagi") }
+                 }
+             } else if (current == null || current.offline) {
+                 item {
+@@ -439,13 +437,14 @@ fun AnimeDetail(
+     opening?.let { episode ->
+         LaunchedEffect(episode) {
+             try {
+-                val (video, label) = fastVideo(source, episode) { !it.usesHttpServer() }
++                val quality = AnimeQuality.read(context)
++                val (video, label) = fastVideo(source, episode, quality) { !it.usesHttpServer() }
+                     ?: throw IllegalStateException("Video ini butuh server lokal, belum didukung")
+                 AnimePlayerActivity.start(context, PlayQueue(source, entry, order, order.indexOf(episode)), video, label)
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Throwable) {
+-                failed = episode to "${e.javaClass.simpleName}: ${e.message.orEmpty()}"
++                failed = episode to e.readable()
+             }
+             opening = null
+         }
+@@ -457,7 +456,7 @@ fun AnimeDetail(
+         )
+     }
+ 
+-    // Dialog, bukan toast, supaya penyebabnya bisa dibaca penuh dan di-screenshot
++    // Dialog, bukan toast, supaya penjelasannya bisa dibaca penuh
+     failed?.let { (episode, reason) ->
+         AlertDialog(
+             onDismissRequest = { failed = null },
+@@ -499,7 +498,7 @@ private fun VideoDialog(source: AnimeSource, queue: PlayQueue, onDismiss: () ->
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Throwable) {
+-            message = "Gagal: ${e.readable()}"
++            message = e.readable()
+         }
+     }
+ 
+@@ -541,7 +540,7 @@ private fun VideoDialog(source: AnimeSource, queue: PlayQueue, onDismiss: () ->
+                                     } catch (e: ActivityNotFoundException) {
+                                         message = "Pasang pemutar video dulu, misalnya MX Player"
+                                     } catch (e: Throwable) {
+-                                        message = "Gagal: ${e.readable()}"
++                                        message = e.readable()
+                                         forgetVideos(source, episode)
+                                     }
+                                     busy = false
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDownloads.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDownloads.kt
+index 363c85cd66d6ab4171b6132ef64a1dc12319dd09..1a738540f338a53b361b45379d5074d308cb303d 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDownloads.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeDownloads.kt
+@@ -121,26 +121,39 @@ object AnimeDownloads {
+         jobs[key] = scope.launch {
+             try {
+                 // File langsung didahulukan; kalau tidak ada baru HLS/DASH
+-                val video = gate.withPermit {
+-                    fastVideo(source, episode) { it.isDirectFile() }
+-                        ?: fastVideo(source, episode) { it.videoUrl.startsWith("http") && !it.usesHttpServer() }
+-                }?.first ?: error("tidak ada video yang bisa diunduh")
++                val quality = AnimeQuality.read(app)
++                val video = gate.withPermit { downloadable(source, episode, quality) }
++                    ?: error("tidak ada video yang bisa diunduh")
+                 val headers = video.headers ?: (source as? AnimeHttpSource)?.headers
+                 val client = (source as? AnimeHttpSource)?.client ?: OkHttpClient()
+-                val stream = if (video.isDirectFile()) null else bestVariant(video.videoUrl, headers, client)
++                val stream = if (video.isDirectFile()) null else bestVariant(video.videoUrl, headers, client, quality)
+                 jobs.remove(key)
+                 enqueue(app, source, video, item.copy(stream = stream), client)
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Throwable) {
+                 jobs.remove(key)
+-                Toast.makeText(app, "Gagal mengunduh $title: ${e.message}", Toast.LENGTH_LONG).show()
++                Toast.makeText(app, "Gagal mengunduh $title: ${e.readable()}", Toast.LENGTH_LONG).show()
+             }
+             pending = pending - key
+             savePending(app, key, null)
+         }
+     }
+ 
++    private suspend fun downloadable(source: AnimeSource, episode: SEpisode, quality: Int): Video? {
++        suspend fun pick(accept: (Video) -> Boolean) = fastVideo(source, episode, quality, accept)?.first
++        fun isHttp(video: Video) = video.videoUrl.startsWith("http") && !video.usesHttpServer()
++        fun fits(video: Video) = AnimeQuality.fits(video, video.videoTitle, quality)
++
++        if (quality > 0) {
++            // Semua server ditunggu, supaya kualitas pilihan tidak terlewat
++            loadVideos(source, episode)
++            val fitting = pick { it.isDirectFile() && fits(it) } ?: pick { isHttp(it) && fits(it) }
++            if (fitting != null) return fitting
++        }
++        return pick { it.isDirectFile() } ?: pick { isHttp(it) }
++    }
++
+     private fun savePending(context: Context, key: String, item: DownloadItem?) {
+         val rest = preferences(context).readList<DownloadItem>("pending").filter { it.key != key }
+         val all = if (item == null) rest else rest + item
+@@ -177,8 +190,8 @@ object AnimeDownloads {
+         StandaloneDatabaseProvider(context.applicationContext),
+     ).also { cache = it }
+ 
+-    // Kualitas tertinggi saja; kalau audionya terpisah, playlist induk dipakai utuh
+-    private suspend fun bestVariant(url: String, headers: Headers?, client: OkHttpClient): String =
++    // Satu kualitas saja; kalau audionya terpisah, playlist induk dipakai utuh
++    private suspend fun bestVariant(url: String, headers: Headers?, client: OkHttpClient, quality: Int): String =
+         withContext(Dispatchers.IO) {
+             if (".m3u8" !in url) return@withContext url
+             runCatching {
+@@ -186,10 +199,20 @@ object AnimeDownloads {
+                 client.newCall(request).execute().use { response ->
+                     val lines = response.peekBody(1_000_000).string().lines()
+                     val separate = lines.any { it.startsWith("#EXT-X-MEDIA:") && "TYPE=AUDIO" in it && "URI=" in it }
+-                    val best = lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") }
+-                        .maxByOrNull {
+-                            Regex("[:,]BANDWIDTH=(\\d+)").find(lines[it])?.groupValues?.get(1)?.toLong() ?: 0L
+-                        }
++                    val variants = lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") }
++                    val bandwidth = { index: Int ->
++                        Regex("[:,]BANDWIDTH=(\\d+)").find(lines[index])?.groupValues?.get(1)?.toLong() ?: 0L
++                    }
++                    val height = { index: Int ->
++                        Regex("[:,]RESOLUTION=\\d+x(\\d+)").find(lines[index])?.groupValues?.get(1)?.toInt()
++                    }
++                    val preferred = if (quality == 0) {
++                        variants
++                    } else {
++                        val bestRank = variants.minOfOrNull { AnimeQuality.rank(height(it), quality) }
++                        variants.filter { AnimeQuality.rank(height(it), quality) == bestRank }
++                    }
++                    val best = preferred.maxByOrNull { bandwidth(it) }
+                     val next = best?.let { lines.getOrNull(it + 1) }?.trim()
+                     if (separate || next == null) url else response.request.url.resolve(next)?.toString() ?: url
+                 }
+@@ -226,7 +249,7 @@ object AnimeDownloads {
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Throwable) {
+-                Toast.makeText(context, "Gagal mengunduh ${item.title}: ${e.message}", Toast.LENGTH_LONG).show()
++                Toast.makeText(context, "Gagal mengunduh ${item.title}: ${e.readable()}", Toast.LENGTH_LONG).show()
+             } finally {
+                 progress.remove(item.id)
+             }
+@@ -468,6 +491,17 @@ fun AnimeQueue(contentPadding: PaddingValues, library: AnimeLibrary, sources: Li
+                     )
+                 },
+             )
++            var quality by remember { mutableIntStateOf(AnimeQuality.read(context)) }
++            ListItem(
++                headlineContent = { Text("Kualitas bawaan") },
++                supportingContent = { Text("Untuk putar dan unduh. Ketuk untuk ganti.") },
++                trailingContent = { Text(AnimeQuality.name(quality)) },
++                modifier = Modifier.clickable {
++                    val choices = AnimeQuality.choices
++                    quality = choices[(choices.indexOf(quality) + 1) % choices.size]
++                    AnimeQuality.save(context, quality)
++                },
++            )
+         }
+         if (downloads.isEmpty() && pending.isEmpty()) {
+             item { Text("Antrean unduhan kosong", Modifier.padding(16.dp)) }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeErrors.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeErrors.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ac81232e3ffb363929c1ca5afa8dab6807e640b
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeErrors.kt
+@@ -0,0 +1,71 @@
++package eu.kanade.tachiyomi.animeextension
++
++import androidx.media3.common.PlaybackException
++import androidx.media3.datasource.HttpDataSource
++import eu.kanade.tachiyomi.network.HttpException
++import kotlinx.serialization.SerializationException
++import logcat.LogPriority
++import org.json.JSONException
++import tachiyomi.core.common.util.system.logcat
++import java.io.IOException
++import java.io.InterruptedIOException
++import java.net.ConnectException
++import java.net.UnknownHostException
++import javax.net.ssl.SSLException
++
++private val httpStatusText = Regex("""(?:HTTP(?: error)?|Response code:) (\d{3})""")
++
++// Dipakai error(), check(), dan require() di aplikasi ini, jadi pesannya sudah ditulis untuk pengguna
++private val readableTypes = setOf(
++    "java.lang.Exception",
++    "java.lang.IllegalStateException",
++    "java.lang.IllegalArgumentException",
++)
++
++private fun httpMessage(status: Int): String = when (status) {
++    401, 403 -> "Situs menolak akses. Coba server atau sumber lain."
++    404, 410 -> "Halaman atau video ini sudah tidak ada di situs."
++    429 -> "Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi."
++    in 500..599 -> "Server situs sedang bermasalah. Coba lagi nanti."
++    else -> "Situs menolak permintaan. Coba lagi atau pakai sumber lain."
++}
++
++/** Penjelasan kalau [text] menyebut kode HTTP, selain itu null. */
++internal fun httpProblem(text: String): String? =
++    httpStatusText.find(text)?.let { httpMessage(it.groupValues[1].toInt()) }
++
++/** Pesan untuk pengguna; rincian teknisnya hanya masuk log. */
++internal fun Throwable.readable(): String {
++    logcat(LogPriority.WARN, this) { "Galat anime" }
++    val text = message.orEmpty()
++    val statusProblem = (this as? HttpException)?.let { httpMessage(it.code) } ?: httpProblem(text)
++    return when {
++        statusProblem != null -> statusProblem
++        "ENOSPC" in text -> "Penyimpanan HP penuh. Kosongkan dulu lalu coba lagi."
++        text.contains("cloudflare", ignoreCase = true) ->
++            "Situs memblokir aplikasi (Cloudflare). Coba lagi nanti atau pakai sumber lain."
++        text.startsWith("Expected URL scheme") -> "Alamat tidak valid. Awali dengan https://"
++        this is UnknownHostException || this is ConnectException ->
++            "Tidak bisa tersambung. Periksa internet; kalau lancar, mungkin situsnya sedang mati."
++        this is InterruptedIOException || text.startsWith("Timed out") -> "Server terlalu lama menjawab. Coba lagi."
++        this is SSLException -> "Sambungan aman ke situs gagal. Coba jaringan lain."
++        this is IOException -> "Sambungan ke server terputus. Periksa internet lalu coba lagi."
++        this is SerializationException || this is JSONException ->
++            "Data dari situs tidak bisa dibaca. Sumbernya mungkin sudah berubah."
++        text.isNotBlank() && javaClass.name in readableTypes -> text
++        else -> "Sumber ini sedang bermasalah. Coba lagi atau pakai sumber lain."
++    }
++}
++
++internal fun PlaybackException.playbackMessage(): String {
++    logcat(LogPriority.WARN, this) { "Pemutar gagal: $errorCodeName" }
++    val status = (cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
++    return when {
++        status != null -> httpMessage(status)
++        errorCode in 2000..2999 -> "Video tidak bisa diambil dari server. Periksa internet atau ganti server."
++        errorCode in 3000..3999 -> "Video dari server ini rusak atau formatnya tidak dikenal. Ganti server."
++        errorCode in 4000..5999 -> "HP ini tidak bisa memutar video ini. Coba kualitas lebih rendah atau server lain."
++        errorCode in 6000..6999 -> "Video ini dilindungi (DRM), jadi tidak bisa diputar."
++        else -> "Video tidak bisa diputar. Coba ganti server."
++    }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeMirrorResolver.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeMirrorResolver.kt
+index f207433f9dc5c506483bc7b769fe1420ba8f48b8..7079541b9fd03aef4907b813570f0309c578d541 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeMirrorResolver.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeMirrorResolver.kt
+@@ -17,6 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
+ import kotlinx.serialization.json.Json
+ import kotlinx.serialization.json.jsonObject
+ import kotlinx.serialization.json.jsonPrimitive
++import logcat.LogPriority
+ import okhttp3.CacheControl
+ import okhttp3.FormBody
+ import okhttp3.Headers
+@@ -26,6 +27,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import org.jsoup.Jsoup
+ import org.jsoup.nodes.Document
+ import org.jsoup.nodes.Element
++import tachiyomi.core.common.util.system.logcat
+ import java.util.Collections
+ import java.util.concurrent.TimeUnit
+ 
+@@ -98,7 +100,7 @@ internal class MirrorResolver(private val source: AnimeHttpSource) {
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Throwable) {
+-            error("Halaman episode tidak bisa dibuka: ${e.message}")
++            error("Halaman episode tidak bisa dibuka. ${e.readable()}")
+         }
+ 
+         val page = Jsoup.parse(html, pageUrl.toString())
+@@ -181,7 +183,10 @@ internal class MirrorResolver(private val source: AnimeHttpSource) {
+             }
+         }
+ 
+-        check(found.isNotEmpty()) { "Server tidak memberi alamat video. " + failures.joinToString("; ").take(600) }
++        if (found.isEmpty()) {
++            logcat(LogPriority.WARN) { "Server tanpa video: ${failures.joinToString("; ")}" }
++            error("Server tidak memberi alamat video. Coba episode atau sumber lain.")
++        }
+         return true
+     }
+ 
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+index 157f31f8bc9577c0b3598772ef62bfbf8988678c..716244231524ec77065e512be08cb4b2da01e724 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimePlayerActivity.kt
+@@ -2,6 +2,7 @@ package eu.kanade.tachiyomi.animeextension
+ 
+ import kotlinx.coroutines.flow.firstOrNull
+ import android.widget.ArrayAdapter
++import kotlinx.coroutines.flow.mapNotNull
+ import mihon.app.di.appGraph
+ import android.content.Context
+ import androidx.media3.datasource.cache.CacheDataSource
+@@ -114,6 +115,8 @@ private class PlayerRequest(val queue: PlayQueue, val video: Video, val label: S
+ 
+ private const val STATE_KEY = "anime_player"
+ 
++private const val MAX_SERVER_SWITCHES = 4
++
+ // Lama tombol "Lewati intro" muncul sendiri
+ private const val PROMPT_MS = 5_000L
+ 
+@@ -172,6 +175,11 @@ class AnimePlayerActivity :
+     private var nextButton: TextView? = null
+     private var label = ""
+     private var switching = false
++    private var playingUrl = ""
++    private var recovery: Job? = null
++    private var switches = 0
++    private var failedIndex = -1
++    private val failedServers = mutableSetOf<String>()
+     private var session: MediaSession? = null
+     private val settings get() = getSharedPreferences("anime_player", MODE_PRIVATE)
+ 
+@@ -211,7 +219,7 @@ class AnimePlayerActivity :
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Throwable) {
+-            toast("Gagal: ${e.message ?: e.javaClass.simpleName}")
++            toast(e.readable())
+             finish()
+         }
+     }
+@@ -242,6 +250,7 @@ class AnimePlayerActivity :
+             .setHandleAudioBecomingNoisy(true)
+             .build()
+         player = exo
++        applyQuality()
+         // Tombol headset dan kontrol Picture-in-Picture. ID unik karena pemutar lama bisa belum ditutup
+         session = MediaSession.Builder(this, exo).setId("anime-${System.nanoTime()}").build()
+ 
+@@ -273,8 +282,8 @@ class AnimePlayerActivity :
+         exo.addListener(
+             object : Player.Listener {
+                 override fun onPlayerError(error: PlaybackException) {
+-                    forgetCurrent()
+-                    queue?.let { showError(error.errorCodeName, it.index) }
++                    val current = queue ?: return
++                    recover(error.playbackMessage(), current.index, serverKey(label, playingUrl))
+                 }
+ 
+                 override fun onPlaybackStateChanged(playbackState: Int) {
+@@ -517,6 +526,7 @@ class AnimePlayerActivity :
+         val exo = player ?: return
+         val current = queue ?: return
+         label = videoLabel
++        playingUrl = video.videoUrl
+         introSearch?.cancel()
+         introSearch = null
+         intros = video.timestamps.filter { it.isIntro() }.ifEmpty { null }
+@@ -572,9 +582,11 @@ class AnimePlayerActivity :
+         val current = queue ?: return
+         if (switching) return
+         switching = true
++        recovery?.cancel()
+         // Episode yang sama (coba lagi atau ganti server) dilanjutkan dari posisi sekarang
+         val start = if (index == current.index) player?.currentPosition else null
+         lifecycleScope.launch {
++            var failure: String? = null
+             try {
+                 val episode = current.episodes[index]
+                 val key = current.anime.episodeKey(episode)
+@@ -584,30 +596,116 @@ class AnimePlayerActivity :
+                 saveProgress()
+                 val old = current.progressKey
+                 current.index = index
++                if (old != current.progressKey) resetRecovery()
+                 play(video, videoLabel, lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED), start)
+                 if (old != current.progressKey) AnimeDownloads.removeIfWatched(this@AnimePlayerActivity, old)
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Throwable) {
+                 forgetCurrent(index)
+-                showError(e.message ?: e.javaClass.simpleName, index)
++                failure = e.readable()
+             }
+             switching = false
++            val reason = failure ?: return@launch
++            if (option == null) {
++                showError(reason, index)
++            } else {
++                recover(reason, index, serverKey(option.label, option.video.videoUrl))
++            }
++        }
++    }
++
++    private fun serverKey(serverLabel: String, url: String) = serverLabel.ifBlank { url }
++
++    private fun resetRecovery() {
++        switches = 0
++        failedServers.clear()
++    }
++
++    // Pindah sendiri ke server lain; dialog baru muncul kalau tidak ada lagi yang bisa dicoba
++    private fun recover(reason: String, index: Int, failed: String) {
++        val current = queue ?: return
++        if (switching || recovery?.isActive == true) return
++        if (index != failedIndex) resetRecovery()
++        failedIndex = index
++        failedServers.add(failed)
++        val source = current.source
++        val episode = current.episodes[index]
++        val downloaded = AnimeDownloads.localVideo(this, current.anime.episodeKey(episode)) != null
++        val onlineAllowed = !downloaded && !appGraph.basePreferences.downloadedOnly.get()
++        if (source == null || !onlineAllowed || switches >= MAX_SERVER_SWITCHES) {
++            forgetCurrent(index)
++            showError(reason, index)
++            return
++        }
++        switches++
++        toast("Server bermasalah, mencoba server lain…")
++        recovery = lifecycleScope.launch {
++            val next = try {
++                forgetVideos(source, episode)
++                otherServer(source, episode)
++            } catch (e: CancellationException) {
++                throw e
++            } catch (e: Throwable) {
++                logcat(LogPriority.WARN, e) { "Gagal mencari server lain" }
++                null
++            }
++            if (next == null) showError(reason, index) else load(index, next)
+         }
+     }
+ 
++    private suspend fun otherServer(source: AnimeSource, episode: SEpisode): VideoOption? {
++        val quality = AnimeQuality.read(this)
++        return withTimeoutOrNull(30_000) {
++            watchVideos(source, episode)
++                .mapNotNull { list ->
++                    AnimeQuality.sort(list, quality)
++                        .firstOrNull { serverKey(it.label, it.video.videoUrl) !in failedServers }
++                }
++                .firstOrNull()
++        }
++    }
++
++    // Untuk video yang kualitasnya diatur pemutar sendiri (HLS/DASH)
++    private fun applyQuality() {
++        val exo = player ?: return
++        val quality = AnimeQuality.read(this)
++        val maxHeight = if (quality == 0) Int.MAX_VALUE else quality
++        exo.trackSelectionParameters = exo.trackSelectionParameters
++            .buildUpon()
++            .setMaxVideoSize(Int.MAX_VALUE, maxHeight)
++            .build()
++    }
++
++    private fun chooseQuality() {
++        val choices = AnimeQuality.choices
++        val names = choices.map { AnimeQuality.name(it) }.toTypedArray()
++        dialog().setTitle("Kualitas bawaan")
++            .setSingleChoiceItems(names, choices.indexOf(AnimeQuality.read(this))) { box, choice ->
++                box.dismiss()
++                AnimeQuality.save(this, choices[choice])
++                applyQuality()
++                // Server dipilih ulang sesuai kualitas baru
++                label = ""
++                resetRecovery()
++                queue?.let { load(it.index) }
++            }
++            .show()
++    }
++
+     private suspend fun stream(source: AnimeSource?, episode: SEpisode, option: VideoOption? = null): Pair<Video, String> {
+         check(!appGraph.basePreferences.downloadedOnly.get()) {
+             "Mode hanya unduhan aktif dan episode ini belum diunduh"
+         }
+         checkNotNull(source) { "Ekstensi tidak terpasang" }
+         toast("Memuat video…")
++        val quality = AnimeQuality.read(this)
+         // Server yang sama ditunggu paling lama 3 detik, selain itu pakai yang paling dulu menjawab
+         val chosen = option
+             ?: withTimeoutOrNull(3_000) {
+                 watchVideos(source, episode).firstOrNull { list -> list.any { it.label == label } }
+             }?.first { it.label == label }
+-            ?: watchVideos(source, episode).firstOrNull()?.firstOrNull()
++            ?: firstVideos(source, episode, quality).firstOrNull()
+             ?: error("Tidak ada video")
+         val video = try {
+             resolveVideo(source, chosen.video).also {
+@@ -618,7 +716,7 @@ class AnimePlayerActivity :
+         } catch (e: Throwable) {
+             if (option != null) throw e
+             // Server tercepat gagal, coba yang lain
+-            return fastVideo(source, episode) { !it.usesHttpServer() } ?: throw e
++            return fastVideo(source, episode, quality) { !it.usesHttpServer() } ?: throw e
+         }
+         return video to chosen.label
+     }
+@@ -626,7 +724,10 @@ class AnimePlayerActivity :
+     private fun showError(reason: String, index: Int) {
+         dialog().setTitle("Gagal memutar")
+             .setMessage(reason)
+-            .setPositiveButton("Coba lagi") { _, _ -> load(index) }
++            .setPositiveButton("Coba lagi") { _, _ ->
++                resetRecovery()
++                load(index)
++            }
+             .setNeutralButton("Ganti server") { _, _ -> chooseServer() }
+             .setNegativeButton("Tutup", null)
+             .show()
+@@ -653,8 +754,13 @@ class AnimePlayerActivity :
+                     names.addAll(fresh.map { it.label.ifBlank { "Video" } })
+                     if (!shown && index == current.index && !isFinishing) {
+                         shown = true
++                        val quality = AnimeQuality.name(AnimeQuality.read(this@AnimePlayerActivity))
+                         builder.setTitle("Server / kualitas")
+-                            .setAdapter(names) { _, choice -> load(index, options[choice]) }
++                            .setAdapter(names) { _, choice ->
++                                resetRecovery()
++                                load(index, options[choice])
++                            }
++                            .setNeutralButton("Kualitas: $quality") { _, _ -> chooseQuality() }
+                             .show()
+                     }
+                 }
+@@ -662,7 +768,7 @@ class AnimePlayerActivity :
+             } catch (e: CancellationException) {
+                 throw e
+             } catch (e: Throwable) {
+-                toast("Gagal: ${e.message}")
++                toast(e.readable())
+             }
+         }
+     }
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeQuality.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeQuality.kt
+new file mode 100644
+index 0000000000000000000000000000000000000000..e472557ec5587ba759bedd4c578bff6743359cdb
+--- /dev/null
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeQuality.kt
+@@ -0,0 +1,39 @@
++package eu.kanade.tachiyomi.animeextension
++
++import android.content.Context
++import eu.kanade.tachiyomi.animesource.model.Video
++
++private val qualityText = Regex("""(\d{3,4})p\b""")
++
++/** Kualitas bawaan untuk putar dan unduh; 0 berarti tertinggi. */
++internal object AnimeQuality {
++    val choices = listOf(0, 1080, 720, 480, 360)
++
++    private fun preferences(context: Context) = context.getSharedPreferences("anime_player", Context.MODE_PRIVATE)
++
++    fun read(context: Context): Int = preferences(context).getInt("quality", 0)
++
++    fun save(context: Context, quality: Int) {
++        preferences(context).edit().putInt("quality", quality).apply()
++    }
++
++    fun name(quality: Int): String = if (quality == 0) "Tertinggi" else "${quality}p"
++
++    private fun height(video: Video, label: String): Int? =
++        video.resolution ?: qualityText.find(label)?.groupValues?.get(1)?.toInt()
++
++    fun fits(video: Video, label: String, target: Int): Boolean {
++        val height = height(video, label) ?: return false
++        return height <= target
++    }
++
++    /** Makin kecil makin diutamakan: pas atau di bawah pilihan, lalu tanpa angka, terakhir di atasnya. */
++    fun rank(height: Int?, target: Int): Int = when {
++        height == null -> 10_000
++        height <= target -> target - height
++        else -> 20_000 + height - target
++    }
++
++    fun sort(options: List<VideoOption>, target: Int): List<VideoOption> =
++        if (target == 0) options else options.sortedBy { rank(height(it.video, it.label), target) }
++}
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeSourceBrowse.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeSourceBrowse.kt
+index 2165124976d3e61a2b0e92fe1674db64adfc8c59..b779eaaedc9483e928c60b1086e68485682bac15 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeSourceBrowse.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeSourceBrowse.kt
+@@ -111,7 +111,7 @@ fun AnimeSourceBrowse(source: AnimeSource, browse: AnimeBrowseViewModel, library
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Throwable) {
+-            error = e.message ?: e.javaClass.simpleName
++            error = e.readable()
+         }
+         loading = false
+     }
+@@ -237,7 +237,7 @@ fun AnimeSourceBrowse(source: AnimeSource, browse: AnimeBrowseViewModel, library
+             item(span = { GridItemSpan(maxLineSpan) }) {
+                 when {
+                     loading -> BrowseSourceLoadingItem()
+-                    error != null -> TextButton(onClick = { retry++ }) { Text("Gagal: $error. Coba lagi") }
++                    error != null -> TextButton(onClick = { retry++ }) { Text("$error\nKetuk untuk coba lagi") }
+                     // Halaman berikutnya dimuat sendiri saat sampai bawah
+                     state.hasNext -> LaunchedEffect(state.loadedPage) {
+                         if (state.loadedPage == state.page) state.page++
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
+index 331a6bac1b61c515698f0cdd1e2fcb76ccb2109b..2db3534d791f4594dd8ee41553422365ec97c533 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeStore.kt
+@@ -47,6 +47,7 @@ import kotlinx.serialization.json.Json
+ import mihon.app.di.appGraph
+ import mihon.domain.extension.model.ContentWarning
+ import java.io.File
++import java.util.Locale
+ 
+ internal class StoreExtension(
+     val name: String,
+@@ -152,8 +153,7 @@ internal fun install(context: Context, extension: StoreExtension, onInstalled: (
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Throwable) {
+-            val reason = e.message ?: e.javaClass.simpleName
+-            Toast.makeText(app, "Gagal memasang ${extension.name}: $reason", Toast.LENGTH_LONG).show()
++            Toast.makeText(app, "Gagal memasang ${extension.name}: ${e.readable()}", Toast.LENGTH_LONG).show()
+         } finally {
+             installing.remove(extension.pkgName)
+         }
+@@ -204,6 +204,12 @@ internal fun storeUrls(context: Context): List<String> {
+         .filter { it.isNotBlank() }.sorted()
+ }
+ 
++private fun languageName(code: String): String {
++    if (code == "all") return "Multi bahasa"
++    val indonesian = Locale.forLanguageTag("id")
++    return Locale.forLanguageTag(code).getDisplayLanguage(indonesian).ifBlank { code }
++}
++
+ @Composable
+ fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Unit) {
+     val context = LocalContext.current
+@@ -211,6 +217,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Uni
+     var url by remember { mutableStateOf(preferences.getString("url", null).orEmpty()) }
+     var input by remember { mutableStateOf(url) }
+     var query by remember { mutableStateOf("") }
++    var language by remember { mutableStateOf<String?>(null) }
+     var request by remember { mutableIntStateOf(0) }
+     var extensions by remember { mutableStateOf(emptyList<StoreExtension>()) }
+     var loading by remember { mutableStateOf(false) }
+@@ -238,7 +245,7 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Uni
+         } catch (e: CancellationException) {
+             throw e
+         } catch (e: Throwable) {
+-            message = "Gagal memuat toko: ${e.message ?: e.javaClass.simpleName}"
++            message = "Gagal memuat toko. ${e.readable()}"
+         }
+         loading = false
+     }
+@@ -251,6 +258,8 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Uni
+         extensions = emptyList()
+         cloudStream = null
+         message = null
++        query = ""
++        language = null
+         request++
+     }
+ 
+@@ -291,21 +300,45 @@ fun AnimeStore(contentPadding: PaddingValues, refresh: Int, onChanged: () -> Uni
+                 ) { Text("Hapus toko") }
+             }
+         }
+-        if (extensions.isNotEmpty()) {
++        val showNsfw = ContentWarning.NSFW in context.appGraph.sourcePreferences.enabledContentWarnings.get()
++        val storeLanguages = cloudStream?.filter { showNsfw || !it.nsfw }?.map { it.lang }
++            ?: extensions.map { it.lang }
++        val languages = storeLanguages
++            .map { it.lowercase() }
++            .filter { it.isNotBlank() }
++            .distinct()
++            .sortedWith(compareBy<String> { it != "id" }.thenBy { languageName(it) })
++        fun matches(name: String, lang: String): Boolean {
++            val text = query.trim()
++            val languageMatches = language == null || lang.equals(language, true)
++            val textMatches = text.isEmpty() || name.contains(text, true) || lang.equals(text, true)
++            return languageMatches && textMatches
++        }
++        if (storeLanguages.isNotEmpty()) {
+             OutlinedTextField(
+                 value = query,
+                 onValueChange = { query = it },
+-                label = { Text("Saring nama atau bahasa (mis. id)") },
++                label = { Text("Cari nama atau bahasa (mis. id)") },
+                 singleLine = true,
+                 modifier = field,
+             )
++            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++                items(listOf<String?>(null) + languages) { code ->
++                    FilterChip(
++                        selected = code == language,
++                        onClick = { language = code },
++                        label = { Text(code?.let { languageName(it) } ?: "Semua") },
++                    )
++                }
++            }
+         }
+         message?.let { Text(it, Modifier.padding(16.dp)) }
+         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+-        cloudStream?.let { CloudStreamStore(it, onChanged) }
+-        val shown = extensions.filter {
+-            query.isBlank() || it.name.contains(query.trim(), true) || it.lang.equals(query.trim(), true)
+-        }
++        val shownPlugins = cloudStream?.filter { (showNsfw || !it.nsfw) && matches(it.name, it.lang) }
++        val shown = extensions.filter { matches(it.name, it.lang) }
++        val nothingMatches = storeLanguages.isNotEmpty() && (shownPlugins?.isEmpty() ?: shown.isEmpty())
++        if (nothingMatches) Text("Tidak ada yang cocok", Modifier.padding(16.dp))
++        shownPlugins?.let { CloudStreamStore(it, onChanged) }
+         LazyColumn(Modifier.weight(1f)) {
+             items(shown) { extension ->
+                 val version = installed[extension.pkgName]
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeVideo.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeVideo.kt
+index 5e7ab9cac2b7f731e737b14d8b05a38bb61b75b6..2ff9b17c9f055e86a47208a7864f4147047a3675 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeVideo.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/AnimeVideo.kt
+@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.flowOn
+ import kotlinx.coroutines.flow.lastOrNull
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
++import kotlinx.coroutines.withTimeoutOrNull
+ import java.util.concurrent.ConcurrentHashMap
+ 
+ data class VideoOption(val label: String, val video: Video)
+@@ -198,23 +199,44 @@ private suspend fun tryResolve(
+     return null to failure
+ }
+ 
++/** Jawaban pertama; server dengan kualitas pilihan masih ditunggu paling lama 3 detik. */
++suspend fun firstVideos(source: AnimeSource, episode: SEpisode, quality: Int): List<VideoOption> {
++    val fitting = if (quality == 0) {
++        null
++    } else {
++        withTimeoutOrNull(3_000) {
++            watchVideos(source, episode).firstOrNull { list ->
++                list.any { AnimeQuality.fits(it.video, it.label, quality) }
++            }
++        }
++    }
++    val videos = fitting ?: watchVideos(source, episode).firstOrNull().orEmpty()
++    return AnimeQuality.sort(videos, quality)
++}
++
+ /**
+  * Pakai server yang menjawab paling dulu; semua server baru ditunggu kalau itu gagal.
+  * null berarti videonya ada tetapi semuanya ditolak [accept]. Kegagalan lain dilempar apa adanya.
+  */
+-suspend fun fastVideo(source: AnimeSource, episode: SEpisode, accept: (Video) -> Boolean): Pair<Video, String>? {
++suspend fun fastVideo(
++    source: AnimeSource,
++    episode: SEpisode,
++    quality: Int,
++    accept: (Video) -> Boolean,
++): Pair<Video, String>? {
+     cached(source, episode)?.let { saved ->
+-        val (found, failure) = tryResolve(source, saved, accept)
++        val (found, failure) = tryResolve(source, AnimeQuality.sort(saved, quality), accept)
+         if (found != null) return found
+         if (failure == null) return null
+         // Link tersimpan sudah tidak berlaku, cari ulang
+         forgetVideos(source, episode)
+     }
+-    val first = watchVideos(source, episode).firstOrNull().orEmpty()
++    val first = firstVideos(source, episode, quality)
+     check(first.isNotEmpty()) { "Sumber tidak memberikan video untuk episode ini" }
+     tryResolve(source, first, accept).first?.let { return it }
+ 
+-    val (found, failure) = tryResolve(source, loadVideos(source, episode), accept)
++    val all = AnimeQuality.sort(loadVideos(source, episode), quality)
++    val (found, failure) = tryResolve(source, all, accept)
+     if (found != null) return found
+     failure?.let {
+         forgetVideos(source, episode)
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamNetwork.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamNetwork.kt
+index fadc6ec7d5b46dbdfcc67edc107466c90f316238..650b8acb00127f4fd7cb8d9117be4a805ba22d93 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamNetwork.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamNetwork.kt
+@@ -1,16 +1,14 @@
+ package eu.kanade.tachiyomi.animeextension
+ 
+-import android.app.Application
+-import android.os.Handler
+-import android.os.Looper
+-import android.widget.Toast
+ import com.lagradost.cloudstream3.network.CloudflareKiller
+ import eu.kanade.tachiyomi.network.NetworkHelper
+ import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
++import logcat.LogPriority
+ import okhttp3.CookieJar
+ import okhttp3.Interceptor
+ import okhttp3.OkHttpClient
+ import okhttp3.Response
++import tachiyomi.core.common.util.system.logcat
+ import uy.kohesive.injekt.Injekt
+ import uy.kohesive.injekt.api.get
+ import java.io.IOException
+@@ -77,7 +75,7 @@ object CloudStreamNetwork {
+     private val posterClients = ConcurrentHashMap<String, OkHttpClient>()
+     private val reported = ConcurrentHashMap<String, Boolean>()
+ 
+-    /** Klien sampul: dicoba lagi dengan Referer situsnya, dan alasannya ditampilkan kalau tetap gagal. */
++    /** Klien sampul: dicoba lagi dengan Referer situsnya, dan alasannya dicatat kalau tetap gagal. */
+     fun posterClient(site: String): OkHttpClient = posterClients.getOrPut(site) {
+         mediaClient.newBuilder()
+             // Paling luar, supaya header dari plugin tetap menimpa Referer di sini
+@@ -85,13 +83,10 @@ object CloudStreamNetwork {
+             .build()
+     }
+ 
+-    /** Satu pesan per masalah, supaya penyebab sampul kosong bisa difoto. */
++    /** Satu catatan log per masalah; sampul kosong tidak perlu mengganggu pengguna. */
+     fun reportPoster(where: String, reason: String) {
+         if (reported.putIfAbsent("$where|$reason", true) != null) return
+-        Handler(Looper.getMainLooper()).post {
+-            val app = Injekt.get<Application>()
+-            Toast.makeText(app, "Sampul gagal: $reason ($where)", Toast.LENGTH_LONG).show()
+-        }
++        logcat(LogPriority.WARN) { "Sampul gagal: $reason ($where)" }
+     }
+ 
+     private fun loadPoster(chain: Interceptor.Chain, site: String): Response {
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt
+index 26aca15cd961c10820ebaf54d5cd2cd0508ffc04..41564f53f6eb3a9f99ed3f7e5eeba7026dd46818 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamSource.kt
+@@ -39,9 +39,11 @@ import kotlinx.coroutines.flow.lastOrNull
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.withContext
+ import kotlinx.coroutines.withTimeoutOrNull
++import logcat.LogPriority
+ import okhttp3.Headers
+ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+ import okhttp3.OkHttpClient
++import tachiyomi.core.common.util.system.logcat
+ import java.util.concurrent.CopyOnWriteArrayList
+ 
+ private const val LOAD_LINKS_TIMEOUT_MS = 120_000L
+@@ -221,10 +223,9 @@ class CloudStreamSource(private val api: MainAPI) : AnimeHttpSource() {
+         if (found.isEmpty()) {
+             val reasons = listOfNotNull(failure?.let { it.message ?: it.javaClass.simpleName }) +
+                 CloudStreamNetwork.failuresSince(started)
+-            error(
+-                "Plugin ${api.name} tidak menemukan video" +
+-                    if (reasons.isEmpty()) "" else ". Gagal: ${reasons.joinToString("; ")}",
+-            )
++            logcat(LogPriority.WARN) { "${api.name} tanpa video: ${reasons.joinToString("; ")}" }
++            val cause = reasons.firstNotNullOfOrNull(::httpProblem) ?: failure?.readable()
++            error("Plugin ${api.name} tidak menemukan video. ${cause ?: "Coba episode atau sumber lain."}")
+         }
+         send(found)
+     }.flowOn(Dispatchers.IO)
+diff --git a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt
+index 192600eee68f908cce22a263151b58158670aea6..7b6c13878e8b0b4825861443d1031b77ad0343fa 100644
+--- a/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt
++++ b/app/src/main/java/eu/kanade/tachiyomi/animeextension/CloudStreamStore.kt
+@@ -39,7 +39,8 @@ fun CloudStreamStore(plugins: List<CsPlugin>, onChanged: () -> Unit) {
+                 leadingContent = { AnimeExtensionIcon("cs:${plugin.internalName}") },
+                 supportingContent = {
+                     val error = CloudStreamPlugins.errors[plugin.internalName]
+-                    Text(error ?: "${plugin.lang.uppercase()} · v${plugin.version} · ${plugin.description}")
++                    val info = "${plugin.lang.uppercase()} · v${plugin.version} · ${plugin.description}"
++                    Text(if (error == null) info else "Plugin tidak bisa dimuat. Coba perbarui atau pasang ulang.")
+                 },
+                 trailingContent = {
+                     TextButton(
+@@ -57,7 +58,7 @@ fun CloudStreamStore(plugins: List<CsPlugin>, onChanged: () -> Unit) {
+                                     } catch (e: CancellationException) {
+                                         throw e
+                                     } catch (e: Throwable) {
+-                                        context.toast("Gagal memasang: ${e.message}")
++                                        context.toast("Gagal memasang: ${e.readable()}")
+                                     }
+                                     busy = null
+                                 }
